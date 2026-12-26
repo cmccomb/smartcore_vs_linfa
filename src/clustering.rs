@@ -164,7 +164,9 @@ pub fn smartcore_kmeans(x: &DenseMatrix<f64>) {
 /// linfa_dbscan(&x_unsupervised(&TestSize::Small));
 /// ```
 pub fn linfa_dbscan(dataset: &Array2<f64>) {
-    let _ = LinfaDbscan::params(5).transform(dataset);
+    LinfaDbscan::params(5)
+        .transform(dataset)
+        .expect("valid Linfa DBSCAN parameters");
 }
 
 /// Run smartcore dbscan

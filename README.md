@@ -5,37 +5,41 @@
 </div>
 
 ## About
-[`linfa`](https://rust-ml.github.io/linfa/) and [`smartcore`](https://smartcorelib.org/) have emerged as two leading `scikit-learn`-analogous machine learning frameworks for Rust. Both provide access to a number of algorithms that form the backbone of machine learning analysis. This repository provides a comparison between the training time of algorithms in these two machine learning frameworks. The algorithms included are:
+This repository compares training times for selected algorithms in [SmartCore](https://docs.rs/crate/smartcore/0.9.1) and [Linfa](https://docs.rs/crate/linfa/0.9.0), two machine learning libraries for Rust.
 
-| Algorithm                     | Smartcore v0.4.2 | Linfa v0.7.1 | Benchmarked here? |
-|:------------------------------|:-----------------|:-------------|:------------------|
-| Linear Regression             | ✓                | ✓            | ✓                 |
-| Ridge Regression              | ✓                |              |                   |
-| LASSO Regression              | ✓                |              |                   |
-| Decision Tree Regression      | ✓                |              |                   |
-| Random Forest Regression      | ✓                |              |                   |
-| Support Vector Regression     | ✓                | ✓            | ✓                 |
-| KNN Regression                | ✓                |              |                   |
-| Elastic Net Regression        | ✓                | ✓            | ✓                 |
-| Partial Least Squares         |                  | ✓            |                   |
-| Logistic Regression           | ✓                | ✓            | ✓                 |
-| Decision Tree Classification  | ✓                | ✓            | ✓                 |
-| Random Forest Classification  | ✓                |              |                   |
-| Support Vector Classification | ✓                | ✓            | ✓                 |
-| KNN Classification            | ✓                |              |                   |
-| Gaussian Naive Bayes          | ✓                | ✓            | ✓                 |
-| K-Means                       | ✓                | ✓            | ✓                 |
-| DBSCAN                        | ✓                | ✓            | ✓                 |
-| Hierarchical Clustering       |                  | ✓            |                   |
-| Approximated DBSCAN           |                  | ✓            |                   |
-| Gaussian Mixture Model        |                  | ✓            |                   |
-| PCA                           | ✓                | ✓            | ✓                 |
-| ICA                           |                  | ✓            |                   |
-| SVD                           | ✓                |              |                   |
-| t-SNE                         |                  | ✓            |                   |
-| Diffusion Mapping             |                  | ✓            |                   |
+| Algorithm                      | SmartCore 0.9.1 | Linfa 0.9.0  | Benchmarked here? |
+|:-------------------------------|:----------------|:-------------|:------------------|
+| Linear Regression              | ✓               | ✓            | ✓                 |
+| Ridge Regression               | ✓               | ✓            |                   |
+| LASSO Regression               | ✓               | ✓            |                   |
+| Decision Tree Regression       | ✓               |              |                   |
+| Random Forest Regression       | ✓               |              |                   |
+| Support Vector Regression      | ✓               | ✓            | ✓                 |
+| KNN Regression                 | ✓               |              |                   |
+| Elastic Net Regression         | ✓               | ✓            | ✓                 |
+| Partial Least Squares          |                 | ✓            |                   |
+| Logistic Regression            | ✓               | ✓            | ✓                 |
+| Decision Tree Classification   | ✓               | ✓            | ✓                 |
+| Random Forest Classification   | ✓               | ✓            |                   |
+| Support Vector Classification  | ✓               | ✓            | ✓                 |
+| KNN Classification             | ✓               |              |                   |
+| Gaussian Naive Bayes           | ✓               | ✓            | ✓                 |
+| K-Means                        | ✓               | ✓            | ✓                 |
+| DBSCAN                         | ✓               | ✓            | ✓                 |
+| Hierarchical Clustering        | ✓               | ✓            |                   |
+| OPTICS                         |                 | ✓            |                   |
+| Gaussian Mixture Model         |                 | ✓            |                   |
+| PCA                            | ✓               | ✓            | ✓                 |
+| ICA                            |                 | ✓            |                   |
+| SVD                            | ✓               |              |                   |
+| t-SNE                          |                 | ✓            |                   |
+| Diffusion Mapping              |                 | ✓            |                   |
 
-The full report is available [here](criterion/report/index.html), but summary violin plots are provided below.
+The [checked-in Criterion report](criterion/report/index.html) and the plots below show the run described in the [benchmark provenance](criterion/provenance.txt). The table above describes the versions used by the current source.
+
+## Running the benchmarks
+
+Run `cargo test --locked` to check the library and its examples. Run `cargo bench --locked --bench my_benchmark` to generate a fresh report at `target/criterion/report/index.html`. The lockfile records the exact dependencies used for both commands.
 
 ## Considerations Besides Execution Time
 Over the process of creating this benchmark study, a few additional differences between the libraries emerged.
@@ -44,10 +48,10 @@ Over the process of creating this benchmark study, a few additional differences 
 The documentation for `smartcore` is a bit more consistent across algorithms. This may be due to the fact that it is maintained in a single crate.
 
 ### Dependencies
-While `linfa` requires a BLAS/LAPACK backend (either `openblas`, `netblas`, or `intel-mkl`), `smartcore` does not. This allows `linfa` to take advantage of some additional optimization, but it limits portability.
+Both libraries use their pure-Rust defaults in this suite. Linfa offers optional BLAS/LAPACK backends for algorithms that support them.
 
 ### Dataset Determinism
-Benchmark datasets are now generated from deterministic random seeds that pair each [`TestSize`](https://docs.rs/smartcore_vs_linfa/latest/smartcore_vs_linfa/enum.TestSize.html) with a scenario (`regression`, `classification`, or `clustering`). This ensures that all cached helpers (`xy_regression`, `xy_classification`, and `x_unsupervised`) draw from reproducible inputs across runs, aligning the smartcore and linfa comparisons.
+Benchmark datasets are generated from a fixed seed for each [dataset size](src/utils.rs) and scenario (regression, classification, or clustering). Both libraries receive the same input data for each case.
 
 ## Results
 ### Regression
@@ -70,10 +74,7 @@ _No customization needed to equate algorithms._
 ### Classification
 #### [Logistic Regression](criterion/Logistic%20Regression/report/index.html)
 
-The `smartcore` implementation has no parameters, but the `linfa` settings were modified to align it with `smartcore` defaults:
-
-- Gradient tolerance set to `1e-8`
-- Maximum number of iterations set to `1000`
+The benchmark uses SmartCore's defaults and sets Linfa's gradient tolerance to `1e-8` and maximum iterations to `1000`.
 
 ![](criterion/Logistic%20Regression/report/violin.svg)
 
@@ -94,10 +95,7 @@ The `smartcore` implementation has no parameters, but the `linfa` settings were 
 ### Clustering
 #### [K-Means](criterion/K-Means%20Clustering/report/index.html)
 
-Since the two implementations use different convergence criteria, the number of max iterations was equated at a low value, and only 1 run of the `linfa` algorithm was permitted:
-
-- Max iterations set to `10`
-- Number of runs set to `1`
+Both implementations use a limit of 10 iterations. Linfa uses a single run.
 
 ![](criterion/K-Means%20Clustering/report/violin.svg)
 
@@ -107,4 +105,7 @@ Since the two implementations use different convergence criteria, the number of 
 
 ### Dimensionality Reduction
 #### [PCA](criterion/PCA/report/index.html)
+
+Both libraries fit three components. Before timing, the benchmark divides the shared input by `sqrt(n - 1)`, where `n` is the sample count. This preserves the principal directions and lets Linfa's iterative solver work at the scale of the sample covariance.
+
 ![](criterion/PCA/report/violin.svg)

@@ -6,33 +6,57 @@ on:
   pull_request:
     branches: [ main ]
   schedule:
-  - cron: "0 0 1 * *"
+    - cron: "0 0 1 * *"
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  benchmark:
+  test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
-      - name: install dependencies
-        run: sudo apt-get install libopenblas-dev gfortran
-      - name: run tests
-        run: cargo test
-      - name: run the benchmark
-        run: cargo bench --verbose
-      - name: move new files to criterion folder
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run tests
+        run: cargo test --locked
+      - name: Smoke-test benchmark cases
+        if: github.event_name == 'pull_request'
+        run: cargo bench --locked --bench my_benchmark -- --test
+
+  benchmark:
+    if: github.event_name != 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: benchmark-report
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run benchmarks
+        run: cargo bench --locked --bench my_benchmark
+      - name: Record benchmark provenance
+        shell: bash
+        run: |
+          {
+            printf 'Generated (UTC): %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+            printf 'Source commit: %s\n' "$GITHUB_SHA"
+            printf 'Workflow run: %s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            rustc --version
+            uname -sm
+            cargo tree --locked --depth 1 --prefix none --color never
+          } > target/criterion/provenance.txt
+      - name: Commit benchmark reports
         run: |
           rm -rf criterion
-          cp -r target/criterion .
-          rm -rf target
-      - name: setup git config
-        run: |
-          git config user.name "GitHub Actions Bot"
-          git config user.email "<>"
-      - name: commit
-        run: |
-          git add -A
+          mv target/criterion criterion
+          git add -- criterion
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "New benchmark results"
-          git push
+          git push origin HEAD:main

@@ -1,5 +1,6 @@
 use criterion::{criterion_group, criterion_main, AxisScale, Criterion, PlotConfiguration};
-use smartcore_vs_linfa::TestSize;
+use linfa::Dataset;
+use smartcore_vs_linfa::{array2_to_dense_matrix, x_unsupervised, TestSize};
 use std::hint::black_box;
 
 // A benchmark function for linear regression
@@ -157,17 +158,24 @@ fn dbscan_clustering_benchmark(c: &mut Criterion) {
     }
 }
 
-// A benchmark function for kmeans clustering
+// A benchmark function for principal component analysis
 fn pca_benchmark(c: &mut Criterion) {
     let mut bm = c.benchmark_group("PCA");
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
     for test_size in &[TestSize::Small, TestSize::Medium, TestSize::Large] {
+        let mut records = x_unsupervised(test_size);
+        // After centering, the Gram matrix is the sample covariance. The
+        // uniform scale preserves principal directions and keeps Linfa's
+        // iterative eigensolver from operating on the larger Gram matrix.
+        let scale = ((records.nrows() - 1) as f64).sqrt();
+        records /= scale;
+        let x = array2_to_dense_matrix(&records).expect("valid PCA matrix");
+        let dataset = Dataset::from(records);
+
         bm.bench_function(format!("{test_size}/Smart"), |b| {
-            let x = smartcore_vs_linfa::get_smartcore_unsupervised_data(test_size);
             b.iter(|| smartcore_vs_linfa::smartcore_pca(black_box(&x)));
         });
         bm.bench_function(format!("{test_size}/Linfa"), |b| {
-            let dataset = smartcore_vs_linfa::get_linfa_unsupervised_data(test_size);
             b.iter(|| smartcore_vs_linfa::linfa_pca(black_box(&dataset)));
         });
     }
