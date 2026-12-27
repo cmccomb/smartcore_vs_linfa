@@ -1,0 +1,153 @@
+"""Build the benchmark site from a Criterion report directory."""
+
+import argparse
+import csv
+import json
+import math
+from pathlib import Path
+import shutil
+from urllib.parse import quote
+
+
+GROUPS = {
+    "Linear Regression": "Regression",
+    "Elastic Net": "Regression",
+    "Support Vector Regression": "Regression",
+    "Logistic Regression": "Classification",
+    "Decision Tree Classification": "Classification",
+    "Gaussian Naive Bayes": "Classification",
+    "Support Vector Classification": "Classification",
+    "K-Means Clustering": "Clustering",
+    "DBSCAN Clustering": "Clustering",
+    "PCA": "Dimensionality reduction",
+}
+SIZES = {
+    "Small": (100, 10),
+    "Medium": (1_000, 50),
+    "Large": (10_000, 100),
+}
+LIBRARIES = {"Smart": "SmartCore", "Linfa": "Linfa"}
+SITE = Path(__file__).resolve().parents[1] / "site"
+
+
+def load_measurements(report):
+    cases = {}
+    for path in sorted(report.glob("*/*/new/benchmark.json")):
+        metadata = json.loads(path.read_text())
+        algorithm = metadata["group_id"]
+        size, library = metadata["function_id"].split("/")
+        if algorithm not in GROUPS or size not in SIZES or library not in LIBRARIES:
+            raise ValueError(f"Unrecognized benchmark case: {metadata['full_id']}")
+        median = json.loads(path.with_name("estimates.json").read_text())["median"]
+        interval = median["confidence_interval"]
+        sample = json.loads(path.with_name("sample.json").read_text())
+        values = [interval["lower_bound"], median["point_estimate"], interval["upper_bound"]]
+        if not all(math.isfinite(value) and value > 0 for value in values) or values != sorted(values):
+            raise ValueError(f"Invalid timing estimate for {metadata['full_id']}")
+        if not math.isclose(interval["confidence_level"], 0.95) or len(sample["times"]) < 10:
+            raise ValueError(f"Expected a 95% interval and at least 10 samples for {metadata['full_id']}")
+        report_path = path.parents[1] / "report/index.html"
+        if not report_path.is_file():
+            raise ValueError(f"Missing Criterion case report for {metadata['full_id']}")
+        pair = cases.setdefault((algorithm, size), {})
+        if library in pair:
+            raise ValueError(f"Duplicate benchmark case: {metadata['full_id']}")
+        pair[library] = {
+            "lower_ns": values[0],
+            "median_ns": values[1],
+            "upper_ns": values[2],
+            "samples": len(sample["times"]),
+            "url": "criterion/" + quote(report_path.relative_to(report).as_posix()),
+        }
+    for case, pair in cases.items():
+        if set(pair) != set(LIBRARIES):
+            raise ValueError(f"Case must have measurements for both libraries: {case}")
+    if not cases:
+        raise ValueError("No paired Criterion measurements found")
+    return cases
+
+
+def load_provenance(path):
+    fields = {}
+    for line in path.read_text().splitlines():
+        label, separator, value = line.partition(":")
+        if separator:
+            fields[label] = value.strip()
+        for crate in ("smartcore", "linfa", "criterion"):
+            if line.startswith(f"{crate} v"):
+                fields[crate] = line.split()[1].removeprefix("v")
+    return fields
+
+
+def build(report, output, preview):
+    cases = load_measurements(report)
+    expected = {
+        (algorithm, size)
+        for algorithm in GROUPS
+        for size in SIZES
+        if size != "Large" or not algorithm.startswith("Support Vector")
+    }
+    if not preview and set(cases) != expected:
+        raise ValueError(f"Incomplete production run. Missing {sorted(expected - cases)}; extra {sorted(cases.keys() - expected)}")
+
+    provenance = load_provenance(report / "provenance.txt")
+    quality_file = report / "quality.txt"
+    if not preview and (
+        not quality_file.is_file()
+        or any(key not in provenance for key in ("Source commit", "Generated (UTC)", "smartcore", "linfa", "criterion"))
+    ):
+        raise ValueError("A production report needs run provenance, dependency versions and quality checks")
+    quality = quality_file.read_text().splitlines() if quality_file.is_file() else []
+    if not preview:
+        missing_quality = [
+            algorithm for algorithm in GROUPS
+            if not any(line.startswith(f"{algorithm} (") or
+                       (algorithm == "DBSCAN Clustering" and line.startswith("DBSCAN ("))
+                       for line in quality)
+        ]
+        if missing_quality:
+            raise ValueError(f"Missing model quality checks: {', '.join(missing_quality)}")
+
+    measurements = [
+        {"algorithm": algorithm, "category": category, "size": size, "times": cases[(algorithm, size)]}
+        for algorithm, category in GROUPS.items()
+        for size in SIZES
+        if (algorithm, size) in cases
+    ]
+    data = {
+        "preview": preview,
+        "provenance": provenance,
+        "measurements": measurements,
+        "quality": quality,
+        "sizes": {name: {"rows": rows, "features": features} for name, (rows, features) in SIZES.items()},
+    }
+
+    output.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(report, output / "criterion")
+    for asset in ("styles.css", "app.js"):
+        shutil.copyfile(SITE / asset, output / asset)
+
+    html = (SITE / "index.html").read_text()
+    embedded = json.dumps(data, ensure_ascii=True, allow_nan=False).replace("<", "\\u003c")
+    (output / "index.html").write_text(html.replace("<!--BENCHMARK_DATA-->", embedded))
+
+    with (output / "timings.csv").open("w", newline="") as file:
+        rows = csv.writer(file)
+        rows.writerow(["algorithm", "category", "size", "rows", "features", "library", "version",
+                       "median_ns", "lower_95_ns", "upper_95_ns", "samples", "source_commit"])
+        for case in measurements:
+            for library, name in LIBRARIES.items():
+                time = case["times"][library]
+                size = case["size"]
+                rows.writerow([case["algorithm"], case["category"], size, *SIZES[size], name,
+                               provenance.get(name.lower(), ""), time["median_ns"], time["lower_ns"],
+                               time["upper_ns"], time["samples"], provenance.get("Source commit", "")])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("report", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--preview", action="store_true", help="Allow a historical or partial run")
+    args = parser.parse_args()
+    build(args.report, args.output, args.preview)
