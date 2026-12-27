@@ -130,17 +130,32 @@ mod tests {
                 Array2::from_shape_fn((COMPONENTS, features), |(component, feature)| {
                     *smart.components().get((feature, component))
                 });
-            let linfa = LinfaPca::params(COMPONENTS)
-                .fit(&Dataset::from(records))
-                .unwrap();
+            let dataset = Dataset::from(records);
+            let linfa = LinfaPca::params(COMPONENTS).fit(&dataset).unwrap();
             let truth = latent_directions(features);
             let smart_truth = overlap(&truth, &smart_basis);
             let linfa_truth = overlap(&truth, linfa.components());
-            let parity = overlap(&smart_basis, linfa.components());
-            println!("Benchmark quality | PCA ({size}): Known-subspace overlap {smart_truth:.4} for SmartCore and {linfa_truth:.4} for Linfa. Cross-library overlap {parity:.4}");
+            let smart_projector = smart_basis.t().dot(&smart_basis);
+            let linfa_projector = linfa.components().t().dot(linfa.components());
+            let projector_gap = (&smart_projector - &linfa_projector)
+                .mapv(|v| v * v)
+                .sum()
+                .sqrt();
+            let smart_projected = smart.transform(&dense).unwrap();
+            let smart_projected =
+                Array2::from_shape_fn((dataset.nsamples(), COMPONENTS), |(i, j)| {
+                    *smart_projected.get((i, j))
+                });
+            let smart_reconstruction = smart_projected.dot(&smart_basis);
+            let linfa_reconstruction = (dataset.records() - linfa.mean()).dot(&linfa_projector);
+            let norm = |x: &Array2<f64>| x.mapv(|v| v * v).sum().sqrt();
+            let reconstruction_gap =
+                norm(&(smart_reconstruction - linfa_reconstruction)) / norm(dataset.records());
+            println!("Benchmark quality | PCA ({size}): Known-subspace overlap {smart_truth:.4} for SmartCore and {linfa_truth:.4} for Linfa. Projector difference {projector_gap:.3e}, relative projected-data difference {reconstruction_gap:.3e}");
+            assert!(smart_truth >= 0.95 && linfa_truth >= 0.95);
             assert!(
-                smart_truth >= 0.95 && linfa_truth >= 0.95 && parity >= 0.99,
-                "{size}: {smart_truth}, {linfa_truth}, {parity}"
+                projector_gap < 1e-4 && reconstruction_gap < 1e-4,
+                "{size}: PCA fits differ"
             );
         }
     }

@@ -39,12 +39,13 @@ use crate::array2_to_dense_matrix;
 
 const LOGISTIC_ALPHA: f64 = 1.0;
 const TREE_DEPTH: u16 = 6;
+const STUMP_DEPTH: u16 = 1;
 const TREE_MIN_SPLIT: usize = 10;
 const TREE_MIN_LEAF: usize = 5;
 const FOREST_TREES: u16 = 15;
 const NB_SMOOTHING: f64 = 1.0;
 const SVC_C: f64 = 1.0;
-const SVC_TOLERANCE: f64 = 1e-3;
+const SVC_TOLERANCE: f64 = 1e-5;
 
 fn smartcore_logistic_params() -> LogisticRegressionParameters<f64> {
     LogisticRegressionParameters::default().with_alpha(LOGISTIC_ALPHA)
@@ -109,6 +110,7 @@ fn smartcore_svc_params() -> SVCParameters<f64, u32, DenseMatrix<f64>, Vec<u32>>
     SVCParameters::default()
         .with_kernel(Kernels::linear())
         .with_c(SVC_C)
+        .with_epoch(20)
         .with_tol(SVC_TOLERANCE)
         .with_seed(Some(MODEL_SEED))
 }
@@ -157,9 +159,15 @@ static CLASSIFICATION_DATA_CACHE: LazyLock<ClassificationCache> = LazyLock::new(
 });
 
 fn build_classification_data(size: TestSize) -> ClassificationData {
-    let (num_samples, num_features) = size.shape();
+    let (rows, features) = size.shape();
+    classification_fixture(seeded_rng(size, "classification"), rows, features)
+}
 
-    let mut rng = seeded_rng(size, "classification");
+fn classification_fixture(
+    mut rng: StdRng,
+    num_samples: usize,
+    num_features: usize,
+) -> ClassificationData {
     let mut labels: Vec<_> = (0..num_samples).map(|row| row % 2).collect();
     labels.shuffle(&mut rng);
     let mut records = Array2::from_shape_fn((num_samples, num_features), |(row, feature)| {
@@ -276,6 +284,35 @@ pub fn linfa_decision_tree_classifier(dataset: &Dataset<f64, usize, Ix1>) {
     black_box(linfa_tree_params().fit(dataset).unwrap());
 }
 
+/// Fit a single Gini split with the shared leaf limits.
+pub fn smartcore_decision_stump(x: &DenseMatrix<f64>, y: &Vec<u32>) {
+    black_box(fit_smartcore_stump(x, y));
+}
+
+fn fit_smartcore_stump(
+    x: &DenseMatrix<f64>,
+    y: &Vec<u32>,
+) -> DecisionTreeClassifier<f64, u32, DenseMatrix<f64>, Vec<u32>> {
+    DecisionTreeClassifier::fit(
+        x,
+        y,
+        smartcore_tree_params().with_max_depth(STUMP_DEPTH + 1),
+    )
+    .unwrap()
+}
+
+/// Fit a single Gini split with the shared leaf limits.
+pub fn linfa_decision_stump(dataset: &Dataset<f64, usize, Ix1>) {
+    black_box(fit_linfa_stump(dataset));
+}
+
+fn fit_linfa_stump(dataset: &Dataset<f64, usize, Ix1>) -> LinfaDecisionTree<f64, usize> {
+    linfa_tree_params()
+        .max_depth(Some(STUMP_DEPTH as usize))
+        .fit(dataset)
+        .unwrap()
+}
+
 /// gaussian naive bayes smartcore
 ///
 /// # Panics
@@ -293,18 +330,22 @@ pub fn smartcore_gnb_classifier(x: &DenseMatrix<f64>, y: &Vec<u32>) {
 /// Build a binary fixture by thresholding the shared overlapping class features at zero.
 #[must_use]
 pub fn bernoulli_dataset(size: TestSize) -> Dataset<f64, usize, Ix1> {
-    let dataset = get_linfa_classification_data(&size);
-    Dataset::new(
-        dataset.records().mapv(|value| f64::from(value > 0.0)),
-        dataset.targets().clone(),
-    )
+    let (records, targets) = xy_classification(&size);
+    binary_records(records, targets)
+}
+
+fn binary_records(records: Array2<f64>, targets: Array1<usize>) -> Dataset<f64, usize, Ix1> {
+    Dataset::new(records.mapv(|value| f64::from(value > 0.0)), targets)
 }
 
 /// Build a count fixture with two overlapping Poisson rates for six informative features.
 #[must_use]
 pub fn multinomial_dataset(size: TestSize) -> Dataset<f64, usize, Ix1> {
     let (rows, features) = size.shape();
-    let mut rng = seeded_rng(size, "multinomial");
+    count_fixture(seeded_rng(size, "multinomial"), rows, features)
+}
+
+fn count_fixture(mut rng: StdRng, rows: usize, features: usize) -> Dataset<f64, usize, Ix1> {
     let mut labels: Vec<_> = (0..rows).map(|row| row % 2).collect();
     labels.shuffle(&mut rng);
     let low = Poisson::new(0.75).unwrap();
@@ -383,12 +424,11 @@ pub fn linfa_forest_classifier(dataset: &Dataset<f64, usize, Ix1>) {
 /// linfa_gnb_classifier(&get_linfa_classification_data(&TestSize::Small));
 /// ```
 pub fn linfa_gnb_classifier(dataset: &Dataset<f64, usize, Ix1>) {
-    black_box(
-        LinfaGaussianNb::params()
-            .var_smoothing(0.0)
-            .fit(dataset)
-            .unwrap(),
-    );
+    black_box(linfa_gnb_params().fit(dataset).unwrap());
+}
+
+fn linfa_gnb_params() -> linfa_bayes::GaussianNbParams<f64, usize> {
+    LinfaGaussianNb::params().var_smoothing(0.0)
 }
 
 /// svm smartcore
@@ -422,169 +462,202 @@ pub fn linfa_svm_classifier(dataset: &Dataset<f64, bool, Ix1>) {
 mod tests {
     use super::*;
 
+    use crate::{holdout_rng, HOLDOUT_ROWS};
+    use linfa_bayes::NaiveBayes;
+    use smartcore::linalg::basic::arrays::Array;
+
+    fn check_labels(
+        name: &str,
+        size: TestSize,
+        smart: Vec<u32>,
+        linfa: Array1<usize>,
+        expected: &Array1<usize>,
+    ) {
+        assert_eq!(smart.len(), expected.len());
+        assert_eq!(linfa.len(), expected.len());
+        let mut smart_correct = 0;
+        let mut linfa_correct = 0;
+        let mut agree = 0;
+        for ((smart, linfa), &expected) in smart.into_iter().zip(linfa).zip(expected) {
+            smart_correct += usize::from(smart as usize == expected);
+            linfa_correct += usize::from(linfa == expected);
+            agree += usize::from(smart as usize == linfa);
+        }
+        let n = expected.len();
+        println!("Benchmark quality | {name} ({size}): SmartCore {smart_correct}/{n} correct on holdout, Linfa {linfa_correct}/{n} correct. Cross-library label agreement {agree}/{n}");
+        assert!(
+            smart_correct * 100 >= n * 70 && linfa_correct * 100 >= n * 70,
+            "{name} {size} accuracy"
+        );
+        assert!(agree * 100 >= n * 99, "{name} {size} agreement {agree}/{n}");
+    }
+
     #[test]
     fn benchmark_quality_discrete_naive_bayes() {
-        let binary = bernoulli_dataset(TestSize::Medium);
-        let counts = multinomial_dataset(TestSize::Medium);
-        for (name, dataset) in [
-            ("Bernoulli Naive Bayes", binary),
-            ("Multinomial Naive Bayes", counts),
-        ] {
-            let (mut smart_correct, mut linfa_correct, mut agree) = (0, 0, 0);
-            for (train, holdout) in dataset.fold(5) {
-                let train_y: Vec<u32> = train.targets().iter().map(|&label| label as u32).collect();
-                let (smart, linfa) = if name == "Bernoulli Naive Bayes" {
-                    let train_x = array2_to_dense_matrix(train.records()).unwrap();
-                    let holdout_x = array2_to_dense_matrix(holdout.records()).unwrap();
-                    (
-                        SCBernoulli::fit(&train_x, &train_y, smartcore_bernoulli_params())
-                            .unwrap()
-                            .predict(&holdout_x)
-                            .unwrap(),
-                        linfa_bernoulli_params()
-                            .fit(&train)
-                            .unwrap()
-                            .predict(holdout.records()),
-                    )
-                } else {
-                    let train_x = smartcore_count_records(train.records());
-                    let holdout_x = smartcore_count_records(holdout.records());
-                    (
-                        SCMultinomial::fit(
-                            &train_x,
-                            &train_y,
-                            MultinomialNBParameters::default().with_alpha(NB_SMOOTHING),
-                        )
-                        .unwrap()
-                        .predict(&holdout_x)
-                        .unwrap(),
-                        LinfaMultinomial::params()
-                            .alpha(NB_SMOOTHING)
-                            .fit(&train)
-                            .unwrap()
-                            .predict(holdout.records()),
-                    )
-                };
-                assert_eq!(smart.len(), holdout.nsamples());
-                assert_eq!(linfa.len(), holdout.nsamples());
-                for ((smart, linfa), &expected) in
-                    smart.into_iter().zip(linfa).zip(holdout.targets())
-                {
-                    smart_correct += usize::from(smart as usize == expected);
-                    linfa_correct += usize::from(linfa == expected);
-                    agree += usize::from(smart as usize == linfa);
-                }
-            }
-            let n = dataset.nsamples();
-            println!("Benchmark quality | {name} (five medium folds): SmartCore {smart_correct}/{n} correct, Linfa {linfa_correct}/{n} correct. Cross-library label agreement {agree}/{n}");
-            assert!(
-                smart_correct * 100 >= n * 70 && linfa_correct * 100 >= n * 70,
-                "{name} accuracy"
+        for size in [TestSize::Small, TestSize::Medium, TestSize::Large] {
+            let features = size.shape().1;
+            let (records, targets) =
+                classification_fixture(holdout_rng(size, "classification"), HOLDOUT_ROWS, features);
+            let binary_holdout = binary_records(records, targets);
+            let train = bernoulli_dataset(size);
+            let train_y = train.targets().mapv(|label| label as u32).to_vec();
+            let train_x = array2_to_dense_matrix(train.records()).unwrap();
+            let holdout_x = array2_to_dense_matrix(binary_holdout.records()).unwrap();
+            check_labels(
+                "Bernoulli Naive Bayes",
+                size,
+                SCBernoulli::fit(&train_x, &train_y, smartcore_bernoulli_params())
+                    .unwrap()
+                    .predict(&holdout_x)
+                    .unwrap(),
+                linfa_bernoulli_params()
+                    .fit(&train)
+                    .unwrap()
+                    .predict(binary_holdout.records()),
+                binary_holdout.targets(),
             );
-            assert!(agree * 100 >= n * 95, "{name} agreement {agree}/{n}");
+
+            let count_holdout =
+                count_fixture(holdout_rng(size, "multinomial"), HOLDOUT_ROWS, features);
+            let train = multinomial_dataset(size);
+            let train_y = train.targets().mapv(|label| label as u32).to_vec();
+            let train_x = smartcore_count_records(train.records());
+            let holdout_x = smartcore_count_records(count_holdout.records());
+            check_labels(
+                "Multinomial Naive Bayes",
+                size,
+                SCMultinomial::fit(
+                    &train_x,
+                    &train_y,
+                    MultinomialNBParameters::default().with_alpha(NB_SMOOTHING),
+                )
+                .unwrap()
+                .predict(&holdout_x)
+                .unwrap(),
+                LinfaMultinomial::params()
+                    .alpha(NB_SMOOTHING)
+                    .fit(&train)
+                    .unwrap()
+                    .predict(count_holdout.records()),
+                count_holdout.targets(),
+            );
         }
     }
 
     #[test]
     fn benchmark_quality_classification() {
-        let dataset = get_linfa_classification_data(&TestSize::Medium);
-        let mut scores = std::collections::BTreeMap::<&str, [usize; 3]>::new();
-        for (train, holdout) in dataset.fold(5) {
+        for size in [TestSize::Small, TestSize::Medium, TestSize::Large] {
+            let train = get_linfa_classification_data(&size);
+            let (records, expected) = classification_fixture(
+                holdout_rng(size, "classification"),
+                HOLDOUT_ROWS,
+                size.shape().1,
+            );
             let train_x = array2_to_dense_matrix(train.records()).unwrap();
             let train_y = train.targets().mapv(|label| label as u32).to_vec();
-            let holdout_x = array2_to_dense_matrix(holdout.records()).unwrap();
-            let mut check = |name: &'static str, smart: Vec<u32>, linfa: Array1<usize>| {
-                assert_eq!(smart.len(), holdout.nsamples());
-                assert_eq!(linfa.len(), holdout.nsamples());
-                let [correct_smart, correct_linfa, agreement] = scores.entry(name).or_default();
-                for ((&smart, &linfa), &expected) in smart.iter().zip(&linfa).zip(holdout.targets())
-                {
-                    *correct_smart += usize::from(smart as usize == expected);
-                    *correct_linfa += usize::from(linfa == expected);
-                    *agreement += usize::from(smart as usize == linfa);
-                }
-            };
+            let holdout_x = array2_to_dense_matrix(&records).unwrap();
+            let check = |name, smart, linfa| check_labels(name, size, smart, linfa, &expected);
+
+            let smart =
+                SCLogisticRegression::fit(&train_x, &train_y, smartcore_logistic_params()).unwrap();
+            let linfa = linfa_logistic_params().fit(&train).unwrap();
+            let max_coefficient_gap = linfa
+                .params()
+                .iter()
+                .enumerate()
+                .map(|(feature, weight)| (weight - smart.coefficients().get((0, feature))).abs())
+                .fold(
+                    (linfa.intercept() - smart.intercept().get((0, 0))).abs(),
+                    f64::max,
+                );
+            assert!(
+                max_coefficient_gap < 1e-3,
+                "Logistic Regression {size}: coefficient or intercept gap {max_coefficient_gap}"
+            );
             check(
                 "Logistic Regression",
-                SCLogisticRegression::fit(&train_x, &train_y, smartcore_logistic_params())
-                    .unwrap()
-                    .predict(&holdout_x)
-                    .unwrap(),
-                linfa_logistic_params()
-                    .fit(&train)
-                    .unwrap()
-                    .predict(holdout.records()),
+                smart.predict(&holdout_x).unwrap(),
+                linfa.predict(&records),
+            );
+
+            let smart = fit_smartcore_stump(&train_x, &train_y);
+            let linfa = fit_linfa_stump(&train);
+            // SmartCore numbers the root as level 1.
+            assert_eq!(smart.depth(), STUMP_DEPTH + 1);
+            assert_eq!(linfa.max_depth(), STUMP_DEPTH as usize);
+            let (feature, threshold, _) = linfa.root_node().split();
+            let mut probes = Array2::zeros((2, records.ncols()));
+            probes[(0, feature)] = threshold - 1e-12;
+            probes[(1, feature)] = threshold + 1e-12;
+            assert_eq!(
+                smart.predict(&array2_to_dense_matrix(&probes).unwrap()).unwrap(),
+                linfa.predict(&probes).mapv(|label| label as u32).to_vec(),
+                "Decision Stump Classification {size}: split feature, threshold, or leaf labels differ"
             );
             check(
-                "Decision Tree Classification",
-                DecisionTreeClassifier::fit(&train_x, &train_y, smartcore_tree_params())
-                    .unwrap()
-                    .predict(&holdout_x)
-                    .unwrap(),
-                linfa_tree_params()
-                    .fit(&train)
-                    .unwrap()
-                    .predict(holdout.records()),
+                "Decision Stump Classification",
+                smart.predict(&holdout_x).unwrap(),
+                linfa.predict(&records),
             );
+
+            let smart =
+                SCGaussianNB::fit(&train_x, &train_y, GaussianNBParameters::default()).unwrap();
+            let linfa = linfa_gnb_params().fit(&train).unwrap();
+            let ll = linfa.joint_log_likelihood(records.view());
+            for (row_id, row) in records.rows().into_iter().enumerate() {
+                let score = |class| {
+                    let mut score = f64::ln(smart.class_priors()[class]);
+                    for (feature, value) in row.iter().enumerate() {
+                        let means: &Vec<f64> = &smart.theta()[class];
+                        let variances: &Vec<f64> = &smart.var()[class];
+                        score -= 0.5
+                            * ((value - means[feature]).powi(2) / variances[feature]
+                                + variances[feature].ln());
+                    }
+                    score
+                };
+                let gap = (score(1) - score(0)) - (ll[&1][row_id] - ll[&0][row_id]);
+                assert!(
+                    gap.abs() < 1e-8,
+                    "Gaussian Naive Bayes {size}: log-odds gap {gap}"
+                );
+            }
             check(
                 "Gaussian Naive Bayes",
-                SCGaussianNB::fit(&train_x, &train_y, GaussianNBParameters::default())
-                    .unwrap()
-                    .predict(&holdout_x)
-                    .unwrap(),
-                LinfaGaussianNb::params()
-                    .var_smoothing(0.0)
-                    .fit(&train)
-                    .unwrap()
-                    .predict(holdout.records()),
+                smart.predict(&holdout_x).unwrap(),
+                linfa.predict(&records),
             );
-            check(
-                "Random Forest Classification",
-                RandomForestClassifier::fit(&train_x, &train_y, smartcore_forest_params())
-                    .unwrap()
-                    .predict(&holdout_x)
-                    .unwrap(),
-                linfa_forest_params()
-                    .fit(&train)
-                    .unwrap()
-                    .predict(holdout.records()),
-            );
-            let svc_params = smartcore_svc_params();
-            let svc = SCSVC::fit(&train_x, &train_y, &svc_params).unwrap();
-            let bool_train = Dataset::new(
-                train.records().clone(),
-                train.targets().mapv(|label| label == 1),
-            );
-            check(
-                "Support Vector Classification",
-                svc.predict(&holdout_x)
-                    .unwrap()
-                    .into_iter()
-                    .map(|label| label as u32)
-                    .collect(),
-                linfa_svc_params()
-                    .fit(&bool_train)
-                    .unwrap()
-                    .predict(holdout.records())
-                    .mapv(usize::from),
-            );
-        }
 
-        let n = dataset.nsamples();
-        for (name, [smart_correct, linfa_correct, agree]) in scores {
-            println!("Benchmark quality | {name} (five medium folds): SmartCore {smart_correct}/{n} correct, Linfa {linfa_correct}/{n} correct. Cross-library label agreement {agree}/{n}");
-            assert!(
-                smart_correct * 100 >= n * 70 && linfa_correct * 100 >= n * 70,
-                "{name} accuracy"
-            );
-            let minimum_agreement = match name {
-                "Decision Tree Classification" | "Random Forest Classification" => 85,
-                _ => 95,
-            };
-            assert!(
-                agree * 100 >= n * minimum_agreement,
-                "{name} label agreement {agree}/{n}"
-            );
+            if size != TestSize::Large {
+                let svc_params = smartcore_svc_params();
+                let smart = SCSVC::fit(&train_x, &train_y, &svc_params).unwrap();
+                let linfa = linfa_svc_params()
+                    .fit(&get_linfa_classification_data_as_bool(&size))
+                    .unwrap();
+                let scores = smart.decision_function(&holdout_x).unwrap();
+                let sum: f64 = records
+                    .rows()
+                    .into_iter()
+                    .zip(scores)
+                    .map(|(row, score)| (score - (linfa.weighted_sum(&row) - linfa.rho)).powi(2))
+                    .sum();
+                let gap = (sum / expected.len() as f64).sqrt();
+                println!("Support Vector Classification ({size}) margin RMSE {gap:.3e}");
+                assert!(
+                    gap < 0.05,
+                    "Support Vector Classification {size} margin RMSE {gap}"
+                );
+                check(
+                    "Support Vector Classification",
+                    smart
+                        .predict(&holdout_x)
+                        .unwrap()
+                        .into_iter()
+                        .map(|label| label as u32)
+                        .collect(),
+                    linfa.predict(&records).mapv(usize::from),
+                );
+            }
         }
     }
 

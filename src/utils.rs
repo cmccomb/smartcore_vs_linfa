@@ -87,6 +87,14 @@ pub fn seeded_rng(test_size: TestSize, scenario: &str) -> StdRng {
     StdRng::seed_from_u64(scenario_seed(test_size, scenario))
 }
 
+#[cfg(test)]
+pub(crate) const HOLDOUT_ROWS: usize = 1024;
+
+#[cfg(test)]
+pub(crate) fn holdout_rng(size: TestSize, scenario: &str) -> StdRng {
+    StdRng::seed_from_u64(scenario_seed(size, scenario) ^ 0xBB67_AE85_84CA_A73B)
+}
+
 /// Generate standard-normal features and a linear response with additive Gaussian noise.
 ///
 /// Up to eight features carry signal, with the combined signal variance normalized to one.
@@ -111,8 +119,21 @@ pub fn make_regression(
     num_features: usize,
     noise: f32,
 ) -> Dataset<f32, f32> {
+    regression_fixture(
+        seeded_rng(test_size, "regression"),
+        num_samples,
+        num_features,
+        noise,
+    )
+}
+
+pub(crate) fn regression_fixture(
+    mut rng: StdRng,
+    num_samples: usize,
+    num_features: usize,
+    noise: f32,
+) -> Dataset<f32, f32> {
     let residual = Normal::new(0.0, noise).unwrap();
-    let mut rng = seeded_rng(test_size, "regression");
     let informative_features = num_features.min(8);
     let signal_scale = (informative_features.max(1) as f32).sqrt().recip();
 

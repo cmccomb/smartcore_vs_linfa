@@ -284,7 +284,8 @@ mod tests {
             let linfa_truth = adjusted_rand(&truth, &linfa);
             let parity = adjusted_rand(&smart, &linfa);
             println!("Benchmark quality | Hierarchical Clustering ({size}): Adjusted Rand versus known clusters {smart_truth:.3} for SmartCore and {linfa_truth:.3} for Linfa. Cross-library agreement {parity:.3}");
-            assert!(smart_truth >= 0.95 && linfa_truth >= 0.95 && parity >= 0.99);
+            assert!(smart_truth >= 0.99 && linfa_truth >= 0.99);
+            assert_eq!(parity, 1.0, "{size}: different single-linkage partitions");
         }
     }
 
@@ -300,22 +301,39 @@ mod tests {
                 .map(|label| label as usize)
                 .collect();
             let dataset = Dataset::from(records);
-            let linfa =
+            let model =
                 LinfaKMeans::params_with_rng(KMEANS_CLUSTERS, StdRng::seed_from_u64(MODEL_SEED))
                     .max_n_iterations(KMEANS_ITERATIONS as u64)
                     .n_runs(1)
                     .fit(&dataset)
-                    .unwrap()
-                    .predict(dataset.records())
-                    .to_vec();
+                    .unwrap();
+            let linfa = model.predict(dataset.records()).to_vec();
             let smart_truth = adjusted_rand(&truth, &smart);
             let linfa_truth = adjusted_rand(&truth, &linfa);
             let parity = adjusted_rand(&smart, &linfa);
-            println!("Benchmark quality | K-Means Clustering ({size}): Adjusted Rand versus known clusters {smart_truth:.3} for SmartCore and {linfa_truth:.3} for Linfa. Cross-library agreement {parity:.3}");
-            assert!(
-                smart_truth >= 0.85 && linfa_truth >= 0.85 && parity >= 0.85,
-                "{size}: {smart_truth}, {linfa_truth}, {parity}"
-            );
+            // SmartCore updates each centroid to its assigned rows' mean.
+            // Check Linfa's learned centroids against those means, allowing for label permutation.
+            let mut means = Array2::<f64>::zeros(model.centroids().dim());
+            let mut counts = [0; KMEANS_CLUSTERS];
+            for (row, &label) in dataset.records().rows().into_iter().zip(&smart) {
+                means.row_mut(label).scaled_add(1.0, &row);
+                counts[label] += 1;
+            }
+            let mut max_centroid_gap = 0.0_f64;
+            for (mut mean, count) in means.rows_mut().into_iter().zip(counts) {
+                assert!(count > 0, "{size}: empty SmartCore cluster");
+                mean /= count as f64;
+                let nearest = model
+                    .centroids()
+                    .rows()
+                    .into_iter()
+                    .map(|center| (&center - &mean).mapv(|v| v * v).sum().sqrt())
+                    .fold(f64::INFINITY, f64::min);
+                max_centroid_gap = max_centroid_gap.max(nearest);
+            }
+            println!("Benchmark quality | K-Means Clustering ({size}): Adjusted Rand versus known clusters {smart_truth:.3} for SmartCore and {linfa_truth:.3} for Linfa. Cross-library agreement {parity:.3}, maximum matched centroid distance {max_centroid_gap:.3e}");
+            assert_eq!(parity, 1.0, "{size}: different K-means partitions");
+            assert!(smart_truth >= 0.99 && linfa_truth >= 0.99 && max_centroid_gap < 1e-3);
         }
     }
 
@@ -354,8 +372,15 @@ mod tests {
             };
             let (smart_recovery, smart_outliers, smart_false) = score("SmartCore", &smart);
             let (linfa_recovery, linfa_outliers, linfa_false) = score("Linfa", &linfa);
-            assert!(parity >= 0.95, "{size} DBSCAN parity {parity}");
-            println!("Benchmark quality | DBSCAN ({size}): Adjusted Rand versus known clusters {smart_recovery:.3} for SmartCore and {linfa_recovery:.3} for Linfa, with cross-library agreement {parity:.3}. Outliers recovered {smart_outliers}/{expected_noise} and {linfa_outliers}/{expected_noise}, with {smart_false} and {linfa_false} false positives");
+            assert_eq!(parity, 1.0, "{size}: different DBSCAN partitions");
+            assert!(
+                smart
+                    .iter()
+                    .zip(&linfa)
+                    .all(|(&a, &b)| (a == 0) == (b == 0)),
+                "{size}: different DBSCAN noise masks"
+            );
+            println!("Benchmark quality | DBSCAN Clustering ({size}): Adjusted Rand versus known clusters {smart_recovery:.3} for SmartCore and {linfa_recovery:.3} for Linfa, with cross-library agreement {parity:.3}. Outliers recovered {smart_outliers}/{expected_noise} and {linfa_outliers}/{expected_noise}, with {smart_false} and {linfa_false} false positives");
         }
     }
 

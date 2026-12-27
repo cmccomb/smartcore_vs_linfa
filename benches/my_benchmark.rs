@@ -21,8 +21,8 @@ fn benchmark_pair(
 ) {
     // Flat sampling makes Criterion show average iteration time for each sample.
     group.sampling_mode(SamplingMode::Flat);
-    // Alternate which library runs first across dataset sizes.
-    if size == TestSize::Medium {
+    // A fresh benchmark process reverses every pair in the second pass.
+    if std::env::var_os("BENCHMARK_LINFA_FIRST").is_some() {
         group.bench_function(format!("{size}/Linfa"), linfa);
         group.bench_function(format!("{size}/Smart"), smartcore);
     } else {
@@ -146,8 +146,8 @@ fn logistic_regression_benchmark(c: &mut Criterion) {
     }
 }
 
-fn decision_tree_classifier_benchmark(c: &mut Criterion) {
-    let mut bm = c.benchmark_group("Decision Tree Classification");
+fn decision_stump_benchmark(c: &mut Criterion) {
+    let mut bm = c.benchmark_group("Decision Stump Classification");
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
     for test_size in &ALL_SIZES {
         benchmark_pair(
@@ -156,15 +156,12 @@ fn decision_tree_classifier_benchmark(c: &mut Criterion) {
             |b| {
                 let (x, y) = smartcore_vs_linfa::get_smartcore_classification_data(test_size);
                 b.iter(|| {
-                    smartcore_vs_linfa::smartcore_decision_tree_classifier(
-                        black_box(&x),
-                        black_box(&y),
-                    );
+                    smartcore_vs_linfa::smartcore_decision_stump(black_box(&x), black_box(&y));
                 });
             },
             |b| {
                 let dataset = smartcore_vs_linfa::get_linfa_classification_data(test_size);
-                b.iter(|| smartcore_vs_linfa::linfa_decision_tree_classifier(black_box(&dataset)));
+                b.iter(|| smartcore_vs_linfa::linfa_decision_stump(black_box(&dataset)));
             },
         );
     }
@@ -237,27 +234,6 @@ fn multinomial_benchmark(c: &mut Criterion) {
                 })
             },
             |b| b.iter(|| smartcore_vs_linfa::linfa_multinomial_classifier(black_box(&dataset))),
-        );
-    }
-}
-
-fn random_forest_benchmark(c: &mut Criterion) {
-    let mut bm = c.benchmark_group("Random Forest Classification");
-    bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
-    for size in ALL_SIZES {
-        benchmark_pair(
-            &mut bm,
-            size,
-            |b| {
-                let (x, y) = smartcore_vs_linfa::get_smartcore_classification_data(&size);
-                b.iter(|| {
-                    smartcore_vs_linfa::smartcore_forest_classifier(black_box(&x), black_box(&y))
-                });
-            },
-            |b| {
-                let dataset = smartcore_vs_linfa::get_linfa_classification_data(&size);
-                b.iter(|| smartcore_vs_linfa::linfa_forest_classifier(black_box(&dataset)));
-            },
         );
     }
 }
@@ -381,8 +357,7 @@ criterion_group!(
     elasticnet_regression_benchmark,
     svr_benchmark,
     logistic_regression_benchmark,
-    decision_tree_classifier_benchmark,
-    random_forest_benchmark,
+    decision_stump_benchmark,
     gnb_benchmark,
     bernoulli_benchmark,
     multinomial_benchmark,

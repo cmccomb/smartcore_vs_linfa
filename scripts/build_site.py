@@ -18,8 +18,7 @@ GROUPS = {
     "Elastic Net": "Regression",
     "Support Vector Regression": "Regression",
     "Logistic Regression": "Classification",
-    "Decision Tree Classification": "Classification",
-    "Random Forest Classification": "Classification",
+    "Decision Stump Classification": "Classification",
     "Gaussian Naive Bayes": "Classification",
     "Bernoulli Naive Bayes": "Classification",
     "Multinomial Naive Bayes": "Classification",
@@ -41,6 +40,11 @@ SMALL_MEDIUM_ONLY = {
     "Hierarchical Clustering",
 }
 LIBRARIES = {"Smart": "SmartCore", "Linfa": "Linfa"}
+PASSES = {"smart-first": "SmartCore first", "linfa-first": "Linfa first"}
+HISTORICAL_GROUPS = {
+    "Decision Tree Classification": "Classification",
+    "Random Forest Classification": "Classification",
+}
 SITE = Path(__file__).resolve().parents[1] / "site"
 
 
@@ -66,53 +70,59 @@ def box_summary(values):
     }
 
 
-def sample_times(sample, case):
+def read_samples(sample, case, expected_samples):
     iters, times = sample["iters"], sample["times"]
-    if len(times) < 10 or len(iters) != len(times):
+    if len(times) != len(iters) or len(times) < 10:
         raise ValueError(f"Expected matching iteration counts and at least 10 samples for {case}")
     if not all(math.isfinite(value) and value > 0 for value in (*iters, *times)):
         raise ValueError(f"Invalid sample data for {case}")
-    return [elapsed / count for elapsed, count in zip(times, iters)]
+    if not all(count == int(count) for count in iters):
+        raise ValueError(f"Fractional iteration count for {case}")
+    if expected_samples is not None and (
+        sample.get("sampling_mode") != "Flat" or len(set(iters)) != 1 or len(times) != expected_samples
+    ):
+        raise ValueError(f"Expected {expected_samples} flat samples for {case}")
+    return [{"iterations": int(count), "elapsed_ns": elapsed, "ns_per_iteration": elapsed / count}
+            for elapsed, count in zip(times, iters)]
 
 
-def load_measurements(report, preview):
+def load_measurements(report, prefix, groups, sample_count=None):
     cases = {}
     for path in sorted(report.glob("*/*/new/benchmark.json")):
         metadata = json.loads(path.read_text())
         algorithm = metadata["group_id"]
         size, library = metadata["function_id"].split("/")
-        if algorithm not in GROUPS or size not in SIZES or library not in LIBRARIES:
-            raise ValueError(f"Unrecognized benchmark case: {metadata['full_id']}")
+        case_id = metadata["full_id"]
+        if algorithm not in groups or size not in SIZES or library not in LIBRARIES:
+            raise ValueError(f"Unrecognized benchmark case: {case_id}")
         median = json.loads(path.with_name("estimates.json").read_text())["median"]
         interval = median["confidence_interval"]
         sample = json.loads(path.with_name("sample.json").read_text())
         values = [interval["lower_bound"], median["point_estimate"], interval["upper_bound"]]
         if not all(math.isfinite(value) and value > 0 for value in values) or values != sorted(values):
-            raise ValueError(f"Invalid timing estimate for {metadata['full_id']}")
+            raise ValueError(f"Invalid timing estimate for {case_id}")
         if not math.isclose(interval["confidence_level"], 0.95):
-            raise ValueError(f"Expected a 95% interval for {metadata['full_id']}")
-        observations = sample_times(sample, metadata["full_id"])
-        box = box_summary(observations)
+            raise ValueError(f"Expected a 95% interval for {case_id}")
+        count = 10 if sample_count and (algorithm, size) == ("Gaussian Naive Bayes", "Large") else sample_count
+        samples = read_samples(sample, case_id, count)
+        box = box_summary([sample["ns_per_iteration"] for sample in samples])
         if not math.isclose(box["median"], values[1], rel_tol=1e-12):
-            raise ValueError(f"Sample median disagrees with Criterion for {metadata['full_id']}")
+            raise ValueError(f"Sample median disagrees with Criterion for {case_id}")
         report_path = path.parents[1] / "report/index.html"
         if not report_path.is_file():
-            raise ValueError(f"Missing Criterion case report for {metadata['full_id']}")
-        if not preview and (
-            sample.get("sampling_mode") != "Flat"
-            or not (report_path.parent / "iteration_times.svg").is_file()
-        ):
-            raise ValueError(f"Missing flat-sampling iteration-time plot for {metadata['full_id']}")
+            raise ValueError(f"Missing Criterion case report for {case_id}")
+        if sample_count is not None and not (report_path.parent / "iteration_times.svg").is_file():
+            raise ValueError(f"Missing flat-sampling iteration-time plot for {case_id}")
         pair = cases.setdefault((algorithm, size), {})
         if library in pair:
-            raise ValueError(f"Duplicate benchmark case: {metadata['full_id']}")
+            raise ValueError(f"Duplicate benchmark case: {case_id}")
         pair[library] = {
             "lower_ns": values[0],
             "median_ns": values[1],
             "upper_ns": values[2],
-            "samples": len(observations),
-            "box": box,
-            "url": "criterion/" + quote(report_path.relative_to(report).as_posix()),
+            "samples": len(samples),
+            "url": prefix + quote(report_path.relative_to(report).as_posix()),
+            "observations": samples,
         }
     for case, pair in cases.items():
         if set(pair) != set(LIBRARIES):
@@ -120,6 +130,52 @@ def load_measurements(report, preview):
     if not cases:
         raise ValueError("No paired Criterion measurements found")
     return cases
+
+
+def expected_cases(preview):
+    return {
+        (algorithm, size)
+        for algorithm in GROUPS
+        for size in SIZES
+        if size != "Large" or (not preview and algorithm not in SMALL_MEDIUM_ONLY)
+    }
+
+
+def verify_quality(lines, expected):
+    seen = set()
+    for line in lines:
+        algorithm, separator, detail = line.partition(" (")
+        if not separator or "): " not in detail:
+            raise ValueError(f"Unrecognized quality check: {line}")
+        size = detail.split("): ", 1)[0]
+        case = (algorithm, size)
+        if case in seen:
+            raise ValueError(f"Duplicate model quality check: {case}")
+        seen.add(case)
+    if seen != expected:
+        raise ValueError(f"Model quality coverage mismatch. Missing {sorted(expected - seen)}; extra {sorted(seen - expected)}")
+
+
+def summarize(algorithm, category, size, pairs):
+    times = {}
+    for library in LIBRARIES:
+        passes = []
+        values = []
+        for order, pair in pairs.items():
+            measurement = pair[library]
+            values.extend(sample["ns_per_iteration"] for sample in measurement["observations"])
+            passes.append({"name": PASSES.get(order, "Historical run"), **{
+                key: value for key, value in measurement.items() if key != "observations"
+            }})
+        box = box_summary(values)
+        times[library] = {"box": box, "median_ns": box["median"], "passes": passes}
+    ratios = [
+        {"name": PASSES.get(order, "Historical run"),
+         "ratio": pair["Smart"]["median_ns"] / pair["Linfa"]["median_ns"]}
+        for order, pair in pairs.items()
+    ]
+    return {"algorithm": algorithm, "category": category, "size": size, "times": times,
+            "ratio": geometric_mean(item["ratio"] for item in ratios), "pass_ratios": ratios}
 
 
 def load_provenance(path):
@@ -141,10 +197,7 @@ def algorithm_ratios(measurements):
 
     algorithms = []
     for name, cases in by_algorithm.items():
-        ratios = [
-            case["times"]["Smart"]["median_ns"] / case["times"]["Linfa"]["median_ns"]
-            for case in cases
-        ]
+        ratios = [case["ratio"] for case in cases]
         algorithms.append({
             "name": name,
             "category": cases[0]["category"],
@@ -193,42 +246,40 @@ def pool_sizes(measurements):
 
 
 def build(report, output, preview):
-    cases = load_measurements(report, preview)
-    expected = {
-        (algorithm, size)
-        for algorithm in GROUPS
-        for size in SIZES
-        if size != "Large" or algorithm not in SMALL_MEDIUM_ONLY
-    }
-    if not preview and set(cases) != expected:
-        raise ValueError(f"Incomplete production run. Missing {sorted(expected - cases)}; extra {sorted(cases.keys() - expected)}")
-
+    historical = preview and (report / "report/index.html").is_file()
+    groups = {**GROUPS, **HISTORICAL_GROUPS} if historical else GROUPS
     provenance = load_provenance(report / "provenance.txt")
     quality_file = report / "quality.txt"
-    if not preview and (
-        not quality_file.is_file()
-        or any(key not in provenance for key in ("Source commit", "Generated (UTC)", "smartcore", "linfa", "criterion"))
-    ):
-        raise ValueError("A production report needs run provenance, dependency versions and quality checks")
     quality = quality_file.read_text().splitlines() if quality_file.is_file() else []
-    if not preview:
-        missing_quality = [
-            algorithm for algorithm in GROUPS
-            if not any(line.startswith(f"{algorithm} (") or
-                       (algorithm == "DBSCAN Clustering" and line.startswith("DBSCAN ("))
-                       for line in quality)
-        ]
-        if missing_quality:
-            raise ValueError(f"Missing model quality checks: {', '.join(missing_quality)}")
+    if historical:
+        runs = {"historical": load_measurements(report, "criterion/", groups)}
+    else:
+        required = ("Source commit", "Generated (UTC)", "Mode", "Pass order", "smartcore", "linfa", "criterion")
+        if any(not provenance.get(key) for key in required) or provenance["Mode"] != ("preview" if preview else "full"):
+            raise ValueError("Missing or incompatible run provenance")
+        if provenance["Pass order"] != ", ".join(PASSES):
+            raise ValueError("Expected one pass in each library order")
+        verify_quality(quality, expected_cases(preview=False))
+        runs = {}
+        expected = expected_cases(preview)
+        for order in PASSES:
+            prefix = "criterion/" if order == "smart-first" else "criterion/linfa-first/"
+            cases = load_measurements(report / order, prefix, groups, 10 if preview else 30)
+            if set(cases) != expected:
+                raise ValueError(f"Incomplete {order} pass. Missing {sorted(expected - cases)}; extra {sorted(cases.keys() - expected)}")
+            runs[order] = cases
 
     measurements = [
-        {"algorithm": algorithm, "category": category, "size": size, "times": cases[(algorithm, size)]}
-        for algorithm, category in GROUPS.items()
+        summarize(algorithm, category, size, {
+            order: cases[(algorithm, size)] for order, cases in runs.items()
+        })
+        for algorithm, category in groups.items()
         for size in SIZES
-        if (algorithm, size) in cases
+        if (algorithm, size) in next(iter(runs.values()))
     ]
     data = {
         "preview": preview,
+        "historical": historical,
         "provenance": provenance,
         "measurements": measurements,
         "pools": pool_measurements(measurements),
@@ -238,7 +289,12 @@ def build(report, output, preview):
     }
 
     output.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(report, output / "criterion")
+    criterion = output / "criterion"
+    shutil.copytree(report if historical else report / "smart-first", criterion)
+    if not historical:
+        shutil.copytree(report / "linfa-first", criterion / "linfa-first")
+        for file in ("provenance.txt", "quality.txt"):
+            shutil.copyfile(report / file, criterion / file)
     asset_hash = sha256()
     for asset in ("styles.css", "app.js"):
         content = (SITE / asset).read_bytes()
@@ -250,17 +306,27 @@ def build(report, output, preview):
     html = html.replace("<!--ASSET_VERSION-->", asset_hash.hexdigest()[:12]).replace("<!--BENCHMARK_DATA-->", embedded)
     (output / "index.html").write_text(html)
 
-    with (output / "timings.csv").open("w", newline="") as file:
-        rows = csv.writer(file)
-        rows.writerow(["algorithm", "category", "size", "rows", "features", "library", "version",
-                       "median_ns", "lower_95_ns", "upper_95_ns", "samples", "source_commit"])
+    columns = ["algorithm", "category", "size", "rows", "features", "library", "version"]
+    revision = provenance.get("Source commit", provenance.get("Snapshot commit", ""))
+    with (output / "timings.csv").open("w", newline="") as timings, (output / "samples.csv").open("w", newline="") as samples:
+        timing_writer = csv.writer(timings)
+        sample_writer = csv.writer(samples)
+        timing_writer.writerow([*columns, "median_ns", "lower_95_ns", "upper_95_ns",
+                                "samples", "source_commit", "pass"])
+        sample_writer.writerow([*columns, "source_commit", "pass", "sample", "iterations",
+                                "elapsed_ns", "ns_per_iteration"])
         for case in measurements:
-            for library, name in LIBRARIES.items():
-                time = case["times"][library]
-                size = case["size"]
-                rows.writerow([case["algorithm"], case["category"], size, *SIZES[size], name,
-                               provenance.get(name.lower(), ""), time["median_ns"], time["lower_ns"],
-                               time["upper_ns"], time["samples"], provenance.get("Source commit", "")])
+            algorithm, size = case["algorithm"], case["size"]
+            for order, cases in runs.items():
+                for library, name in LIBRARIES.items():
+                    time = cases[(algorithm, size)][library]
+                    fields = [algorithm, case["category"], size, *SIZES[size], name,
+                              provenance.get(name.lower(), "")]
+                    timing_writer.writerow([*fields, time["median_ns"], time["lower_ns"],
+                                            time["upper_ns"], time["samples"], revision, order])
+                    for index, sample in enumerate(time["observations"], start=1):
+                        sample_writer.writerow([*fields, revision, order, index, sample["iterations"],
+                                                sample["elapsed_ns"], sample["ns_per_iteration"]])
 
 
 if __name__ == "__main__":

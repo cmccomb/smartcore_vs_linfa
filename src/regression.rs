@@ -8,6 +8,7 @@ use linfa_svm::{Svm as LinfaSvm, SvmParams};
 use ndarray::{Array1, Array2, Axis, Ix1};
 use smartcore::{
     dataset::Dataset as SCDataset,
+    linalg::basic::arrays::Array,
     linalg::basic::matrix::DenseMatrix,
     linear::{
         elastic_net::{ElasticNet as SCElasticNet, ElasticNetParameters},
@@ -25,9 +26,9 @@ use std::{collections::HashMap, hint::black_box, sync::LazyLock};
 use super::{make_regression, TestSize};
 use crate::array2_to_dense_matrix;
 
-const SVR_C: f64 = 0.1;
+const SVR_TOTAL_C: f64 = 10.0;
 const SVR_LOSS_EPSILON: f64 = 0.1;
-const SVR_TOLERANCE: f64 = 1e-3;
+const SVR_TOLERANCE: f64 = 1e-5;
 const ELASTIC_NET_PENALTY: f64 = 0.05;
 const ELASTIC_NET_L1_RATIO: f64 = 0.5;
 const LASSO_PENALTY: f64 = 0.05;
@@ -87,19 +88,19 @@ fn linfa_elastic_net_params() -> linfa_elasticnet::ElasticNetParams<f64> {
         .tolerance(1e-4)
 }
 
-fn smartcore_svr_params() -> SVRParameters<f64> {
+fn smartcore_svr_params(rows: usize) -> SVRParameters<f64> {
     SVRParameters::default()
         .with_kernel(Kernels::linear())
-        .with_c(SVR_C)
+        .with_c(SVR_TOTAL_C / rows as f64)
         .with_eps(SVR_LOSS_EPSILON)
         .with_tol(SVR_TOLERANCE)
 }
 
-fn linfa_svr_params() -> SvmParams<f64, f64> {
+fn linfa_svr_params(rows: usize) -> SvmParams<f64, f64> {
     LinfaSvm::params()
         .linear_kernel()
         .eps(SVR_TOLERANCE)
-        .c_svr(SVR_C, Some(SVR_LOSS_EPSILON))
+        .c_svr(SVR_TOTAL_C / rows as f64, Some(SVR_LOSS_EPSILON))
 }
 
 /// Convert a `SmartCore` regression dataset into dense ndarray arrays.
@@ -172,8 +173,13 @@ pub fn get_linfa_regression_data(size: &TestSize) -> Dataset<f64, f64, Ix1> {
 #[must_use]
 pub fn elastic_net_dataset(size: &TestSize) -> Dataset<f64, f64, Ix1> {
     let (records, targets) = xy_regression(size);
+    let (records, _) = center_records(&records);
+    Dataset::new(records, targets)
+}
+
+fn center_records(records: &Array2<f64>) -> (Array2<f64>, Array1<f64>) {
     let means = records.mean_axis(Axis(0)).unwrap();
-    Dataset::new(records - &means, targets)
+    (records - &means, means)
 }
 
 /// Smartcore linear regression
@@ -261,7 +267,7 @@ pub fn linfa_elasticnet_regression(dataset: &Dataset<f64, f64, Ix1>) {
 /// smartcore_svm_regression(&x, &y);
 /// ```
 pub fn smartcore_svm_regression(x: &DenseMatrix<f64>, y: &Vec<f64>) {
-    black_box(SCSVR::fit(x, y, &smartcore_svr_params()).unwrap());
+    black_box(SCSVR::fit(x, y, &smartcore_svr_params(x.shape().0)).unwrap());
 }
 
 /// svm linfa
@@ -274,37 +280,53 @@ pub fn smartcore_svm_regression(x: &DenseMatrix<f64>, y: &Vec<f64>) {
 /// linfa_svm_regression(&get_linfa_regression_data(&TestSize::Small));
 /// ```
 pub fn linfa_svm_regression(dataset: &Dataset<f64, f64, Ix1>) {
-    black_box(linfa_svr_params().fit(dataset).unwrap());
+    black_box(linfa_svr_params(dataset.nsamples()).fit(dataset).unwrap());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    use crate::{holdout_rng, regression_fixture, HOLDOUT_ROWS};
+
     #[test]
     fn benchmark_quality_regression() {
-        let dataset = get_linfa_regression_data(&TestSize::Medium);
-        let mut errors = std::collections::BTreeMap::<&str, [f64; 3]>::new();
-        for (train, holdout) in dataset.fold(5) {
+        for size in [TestSize::Small, TestSize::Medium, TestSize::Large] {
+            let train = get_linfa_regression_data(&size);
+            let (records, expected) = dataset_to_regression_array(&regression_fixture(
+                holdout_rng(size, "regression"),
+                HOLDOUT_ROWS,
+                size.shape().1,
+                0.3,
+            ));
             let train_x = array2_to_dense_matrix(train.records()).unwrap();
             let train_y = train.targets().to_vec();
-            let holdout_x = array2_to_dense_matrix(holdout.records()).unwrap();
-            let means = train.records().mean_axis(Axis(0)).unwrap();
-            let centered_train = Dataset::new(train.records() - &means, train.targets().clone());
-            let centered_holdout = holdout.records() - &means;
+            let holdout_x = array2_to_dense_matrix(&records).unwrap();
+            let (centered, means) = center_records(train.records());
+            let centered_train = Dataset::new(centered, train.targets().clone());
+            let centered_holdout = &records - &means;
             let centered_train_x = array2_to_dense_matrix(centered_train.records()).unwrap();
             let centered_holdout_x = array2_to_dense_matrix(&centered_holdout).unwrap();
-            let mut check = |name: &'static str, smart: Vec<f64>, linfa: Array1<f64>| {
-                assert_eq!(smart.len(), holdout.nsamples());
-                assert_eq!(linfa.len(), holdout.nsamples());
-                let [smart_error, linfa_error, prediction_gap] = errors.entry(name).or_default();
-                for ((smart, linfa), expected) in
-                    smart.into_iter().zip(&linfa).zip(holdout.targets())
-                {
-                    *smart_error += (smart - expected).powi(2);
-                    *linfa_error += (linfa - expected).powi(2);
-                    *prediction_gap += (smart - linfa).powi(2);
-                }
+            let check = |name, smart: Vec<f64>, linfa: Array1<f64>, maximum_gap| {
+                assert_eq!(smart.len(), expected.len());
+                assert_eq!(linfa.len(), expected.len());
+                let rms = |sum: f64| (sum / expected.len() as f64).sqrt();
+                let smart_rmse = rms(smart
+                    .iter()
+                    .zip(&expected)
+                    .map(|(a, b)| (a - b).powi(2))
+                    .sum());
+                let linfa_rmse = rms((&linfa - &expected).mapv(|v| v.powi(2)).sum());
+                let gap = rms(smart.iter().zip(&linfa).map(|(a, b)| (a - b).powi(2)).sum());
+                println!("Benchmark quality | {name} ({size}): Holdout RMSE {smart_rmse:.4} for SmartCore and {linfa_rmse:.4} for Linfa. Cross-library prediction RMSE {gap:.3e}");
+                assert!(
+                    smart_rmse < 0.5 && linfa_rmse < 0.5,
+                    "{name} {size} holdout RMSE"
+                );
+                assert!(
+                    gap < maximum_gap,
+                    "{name} {size} prediction RMSE {gap} exceeds {maximum_gap}"
+                );
             };
             check(
                 "Linear Regression",
@@ -315,7 +337,8 @@ mod tests {
                 LinfaLinearRegression::new()
                     .fit(&train)
                     .unwrap()
-                    .predict(holdout.records()),
+                    .predict(&records),
+                1e-6,
             );
             check(
                 "Elastic Net",
@@ -327,6 +350,7 @@ mod tests {
                     .fit(&centered_train)
                     .unwrap()
                     .predict(&centered_holdout),
+                1e-3,
             );
             check(
                 "Ridge Regression",
@@ -334,10 +358,8 @@ mod tests {
                     .unwrap()
                     .predict(&holdout_x)
                     .unwrap(),
-                linfa_ridge_params()
-                    .fit(&train)
-                    .unwrap()
-                    .predict(holdout.records()),
+                linfa_ridge_params().fit(&train).unwrap().predict(&records),
+                1e-4,
             );
             check(
                 "Lasso Regression",
@@ -349,33 +371,23 @@ mod tests {
                     .fit(&centered_train)
                     .unwrap()
                     .predict(&centered_holdout),
+                1e-3,
             );
-            let params = smartcore_svr_params();
-            check(
-                "Support Vector Regression",
-                SCSVR::fit(&train_x, &train_y, &params)
-                    .unwrap()
-                    .predict(&holdout_x)
-                    .unwrap(),
-                linfa_svr_params()
-                    .fit(&train)
-                    .unwrap()
-                    .predict(holdout.records()),
-            );
-        }
-
-        let n = dataset.nsamples() as f64;
-        for (name, sums) in errors {
-            let [smart, linfa, gap] = sums.map(|sum| (sum / n).sqrt());
-            println!("Benchmark quality | {name} (five medium folds): SmartCore RMSE {smart:.4}, Linfa RMSE {linfa:.4}. Cross-library prediction RMSE {gap:.4}");
-            assert!(smart < 0.45 && linfa < 0.45, "{name} RMSE {smart}, {linfa}");
-            let maximum_gap = match name {
-                "Linear Regression" => 1e-6,
-                "Ridge Regression" => 1e-4,
-                "Elastic Net" | "Lasso Regression" => 0.01,
-                _ => 0.09,
-            };
-            assert!(gap < maximum_gap, "{name} prediction RMSE {gap}");
+            if size != TestSize::Large {
+                let params = smartcore_svr_params(train.nsamples());
+                check(
+                    "Support Vector Regression",
+                    SCSVR::fit(&train_x, &train_y, &params)
+                        .unwrap()
+                        .predict(&holdout_x)
+                        .unwrap(),
+                    linfa_svr_params(train.nsamples())
+                        .fit(&train)
+                        .unwrap()
+                        .predict(&records),
+                    0.01,
+                );
+            }
         }
     }
 }

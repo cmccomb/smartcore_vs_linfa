@@ -8,6 +8,7 @@ const libraries = [
 ];
 const get = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 3 });
+const intervalNumber = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 5 });
 const integer = new Intl.NumberFormat("en-US");
 
 function element(tag, className, content) {
@@ -17,11 +18,11 @@ function element(tag, className, content) {
   return node;
 }
 
-function time(nanoseconds) {
-  if (nanoseconds >= 1e9) return number.format(nanoseconds / 1e9) + " s";
-  if (nanoseconds >= 1e6) return number.format(nanoseconds / 1e6) + " ms";
-  if (nanoseconds >= 1e3) return number.format(nanoseconds / 1e3) + " µs";
-  return number.format(nanoseconds) + " ns";
+function time(nanoseconds, formatter = number) {
+  if (nanoseconds >= 1e9) return formatter.format(nanoseconds / 1e9) + " s";
+  if (nanoseconds >= 1e6) return formatter.format(nanoseconds / 1e6) + " ms";
+  if (nanoseconds >= 1e3) return formatter.format(nanoseconds / 1e3) + " µs";
+  return formatter.format(nanoseconds) + " ns";
 }
 
 function formatDate(value) {
@@ -41,8 +42,17 @@ function showRun() {
     date ? runLabel + " " + formatDate(date) + " (UTC)" : runLabel,
     ...versions,
     data.measurements.length + " paired comparisons",
+    provenance["Tracked files"] === "modified" ? "Local working tree" : null,
   ].join(" · ");
 
+  if (data.historical) {
+    get("quality-description").textContent = "Model quality evidence comes from the original report when available.";
+    get("timing-method").textContent = "This snapshot uses the timing protocol recorded in its run provenance.";
+    get("timing-interpretation").textContent = "Boxes show the distribution of average iteration times in the original report.";
+  } else {
+    get("counterbalanced-report").hidden = false;
+    get("first-report").textContent = "SmartCore-first report";
+  }
   get("environment").textContent = [provenance["Model name"], provenance["Rayon threads"] ?
     provenance["Rayon threads"] + " Rayon thread" + (provenance["Rayon threads"] === "1" ? "" : "s") : null,
     provenance["Rust toolchain"]].filter(Boolean).join(" · ") || "See run provenance for available details.";
@@ -54,6 +64,7 @@ function showRun() {
   const commit = provenance["Source commit"] || provenance["Snapshot commit"];
   if (commit && /^[a-f0-9]{7,40}$/.test(commit)) {
     get("commit-link").href = "https://github.com/cmccomb/smartcore_vs_linfa/commit/" + commit;
+    if (provenance["Tracked files"] === "modified") get("commit-link").textContent = "Base revision";
     get("commit-link").hidden = false;
   }
 }
@@ -154,21 +165,33 @@ function caseRow(row, scale) {
     values.append(value);
 
     const detail = element("div");
-    const link = element("a", "", "Criterion detail");
-    link.href = measurement.url;
-    link.setAttribute("aria-label", library.name + " Criterion detail for " + row.algorithm);
     detail.append(
       element("strong", "", library.name + " · " + time(measurement.median_ns)),
       samplePlot(measurement.box, library),
-      element("span", "range", "Middle 50% " + time(measurement.box.q1) + " to " + time(measurement.box.q3)),
-      element("span", "range", "95% interval " + time(measurement.lower_ns) + " to " + time(measurement.upper_ns)),
-      element("span", "range", measurement.samples + " measured samples"),
-      link
+      element("span", "range", "Middle 50% " + time(measurement.box.q1) + " to " + time(measurement.box.q3))
     );
+    for (const pass of measurement.passes) {
+      const link = element("a", "range", pass.name + " · " + time(pass.median_ns));
+      link.href = pass.url;
+      link.setAttribute("aria-label", library.name + " Criterion detail for " + row.algorithm + ", " + pass.name);
+      detail.append(
+        link,
+        element("span", "range", "95% median interval " + time(pass.lower_ns, intervalNumber) + " to " + time(pass.upper_ns, intervalNumber)
+          + " · " + pass.samples + " samples")
+      );
+    }
     expanded.append(detail);
   }
-  const ratio = row.times.Smart.median_ns / row.times.Linfa.median_ns;
-  expanded.append(element("p", "case-ratio", "SmartCore / Linfa median time ratio " + number.format(ratio) + "×"));
+  const ratio = element("p", "case-ratio", "SmartCore / Linfa time ratio " + number.format(row.ratio) + "×");
+  if (row.pass_ratios.length > 1) {
+    const byPass = row.pass_ratios.map((pass) => pass.name + " " + number.format(pass.ratio) + "×");
+    ratio.append(element("span", "range", byPass.join(" · ")));
+    const ratios = row.pass_ratios.map((pass) => pass.ratio);
+    if (Math.min(...ratios) < 1 && Math.max(...ratios) > 1) {
+      ratio.append(element("span", "range", "The faster library differed between passes."));
+    }
+  }
+  expanded.append(ratio);
   const chevron = element("span", "chevron");
   chevron.setAttribute("aria-hidden", "true");
   header.append(name, plot, values, chevron);
@@ -295,7 +318,7 @@ function drawChart() {
     }
   }
   if (data.preview) notes.push(previewNote());
-  if (visible.length) notes.push("Open an algorithm for a closer look at its samples, median confidence intervals, and Criterion details.");
+  if (visible.length) notes.push("Open an algorithm for per-pass ratios, median confidence intervals, and Criterion details.");
   get("results-note").textContent = notes.join(" ");
 }
 

@@ -1,6 +1,6 @@
 # SmartCore vs Linfa
 
-The [benchmark explorer](https://cmccomb.com/smartcore_vs_linfa/) compares fit time for classical machine learning in Rust. Filter by dataset size and task, inspect timing distributions and median confidence intervals, and download the measurements as CSV. The pooled view shows geometric mean SmartCore/Linfa time ratios by category or dataset size. Category pools combine each algorithm’s available sizes before pooling across algorithms. Size pools use the algorithms measured at that size. Timing boxes use Criterion’s per-sample time per iteration. Results include the [Criterion report](https://cmccomb.com/smartcore_vs_linfa/criterion/report/index.html), [model quality checks](https://cmccomb.com/smartcore_vs_linfa/criterion/quality.txt), and [run provenance](https://cmccomb.com/smartcore_vs_linfa/criterion/provenance.txt).
+The [benchmark explorer](https://cmccomb.com/smartcore_vs_linfa/) compares native SmartCore and Linfa operations on matched machine-learning workloads. It shows timing distributions, ratios and confidence intervals for each measurement pass, and pooled ratios across the measured cases. The site includes downloadable sample and summary CSVs, both Criterion reports, [model parity checks](https://cmccomb.com/smartcore_vs_linfa/criterion/quality.txt), and [run provenance](https://cmccomb.com/smartcore_vs_linfa/criterion/provenance.txt).
 
 ## Algorithms
 
@@ -20,8 +20,9 @@ The [benchmark explorer](https://cmccomb.com/smartcore_vs_linfa/) compares fit t
 | Isotonic regression | — | ✓ | — |
 | Least-angle regression | — | ✓ | — |
 | Logistic regression | ✓ | ✓ | All |
-| Decision tree classification | ✓ | ✓ | All |
-| Random forest classification | ✓ | Bootstrapped tree ensemble | All |
+| Decision stump classification | ✓ | ✓ | All |
+| Deeper decision tree classification | ✓ | ✓ | — |
+| Random forest classification | ✓ | Bootstrapped tree ensemble | — |
 | Support vector classification | ✓ | ✓ | Small, medium |
 | K-nearest neighbors classification | ✓ | — | — |
 | Gaussian Naive Bayes | ✓ | ✓ | All |
@@ -50,21 +51,34 @@ All sizes are 100 × 10, 1,000 × 50, and 10,000 × 100 (rows × features). Benc
 ## Reproduce a run
 
 ```sh
-RAYON_NUM_THREADS=1 cargo test --release --locked -- --show-output
-RAYON_NUM_THREADS=1 cargo bench --locked --bench my_benchmark -- --warm-up-time 1 --measurement-time 2 --sample-size 30
+python3 scripts/run_benchmarks.py target/benchmark-run target/benchmark-site
 ```
 
-The locked benchmark builds the Criterion report at `target/criterion/report/index.html`. Flat sampling uses a fixed iteration count within a case and plots the average time per iteration in each sample. For the large Gaussian Naive Bayes pair, the harness collects 10 samples per library. Timing excludes fixture generation, input conversion, and quality evaluation. Each case consumes its output through `black_box`, and teardown occurs in the timed loop. DBSCAN and hierarchical clustering measure producing labels from the shared input. Hierarchical timings include computing pairwise distances or the Gaussian kernel.
+The runner takes a fresh result directory and writes the explorer to the second path. Add `--preview` for short timing passes over small and medium cases. Both modes require model parity at every published size. GitHub Actions uses the full protocol on the main branch.
 
-Binary classification uses shuffled overlapping classes with four informative features and two correlated measurements. Regression uses up to eight informative features and Gaussian response noise with standard deviation 0.3. Bernoulli Naive Bayes uses the same features thresholded at zero. Multinomial Naive Bayes uses Poisson counts with six informative features. K-means and hierarchical clustering have five generating blobs at each measured size. DBSCAN has known clusters and 5% uniform outliers. PCA uses three known correlated latent factors with independent feature noise.
+### Timed work
+
+Each pair receives the same deterministic records and targets. Measurements include native fit and model teardown. SVD computes and releases both sets of singular vectors. DBSCAN and hierarchical clustering measure producing labels for the input rows. SmartCore DBSCAN calls fit followed by predict on those rows, and Linfa returns labels from one transform. Hierarchical clustering includes constructing pairwise distances or the Gaussian kernel. Fixture generation, conversion to library input formats, and parity checks take place before timing.
+
+### Timing and uncertainty
+
+Each case runs in two fresh Criterion processes on the same machine. SmartCore goes first in one pass and Linfa goes first in the other. The runner uses one Rayon thread and pins both passes to the same available logical CPU on Linux. In each full pass, Criterion targets a one-second warm-up and two seconds of measurement with 30 flat samples per library. Large Gaussian Naive Bayes uses 10 samples per library in each pass. Slow cases take longer than the target to collect the required sample count. On the Apple M1 validation machine, the full protocol took several minutes per pass for the slowest cases alone. Preview timing uses 0.1 seconds of warm-up and 0.25 seconds of measurement with 10 samples. [Criterion sampling modes](https://docs.rs/criterion/0.8.2/criterion/enum.SamplingMode.html)
+
+Each sample records its elapsed time and iteration count. The box plots show the distribution of `elapsed / iterations` across both passes. Each pair's ratio is the geometric mean of its two within-pass median ratios. The site exposes both ratios and each library's Criterion bootstrap interval for the median in each pass. The intervals describe within-pass sampling uncertainty. Differences between passes expose order effects or machine drift, which can matter even for tight within-pass intervals.
+
+Category pools average each algorithm's size ratios geometrically, then give each algorithm equal weight. Size pools use the algorithms measured at that size. The pools describe these synthetic fixtures, library versions, and machine. Rows and features both change across dataset sizes.
 
 ## Model parity
 
-Each library trains and predicts on the same five folds within each medium supervised dataset. The checks require at least 95% cross-library classification agreement, or 85% for tree models. Regression checks use cross-library prediction RMSE thresholds of 0.000001 for ordinary least squares, 0.0001 for ridge, 0.01 for lasso and Elastic Net, and 0.09 for SVR on a unit-variance signal.
+The gate checks each algorithm and size used by the timing suite. Supervised checks fit the exact timing fixture and predict on an independently seeded 1,024-row holdout with the same generating process and feature count. The checks cover seven classifiers and five regressors. Both classifiers in each pair must attain at least 70% accuracy and agree on at least 99% of holdout labels. Logistic regression also compares coefficients and intercepts. Gaussian Naive Bayes compares log odds, and SVC compares continuous margins with an RMSE bound of 0.05. The decision stump gate checks the split boundary and leaf predictions directly.
 
-Clustering reports adjusted Rand agreement with the generating labels and between libraries at each size. A value of one means the partitions agree up to label renaming. DBSCAN checks both precision and recall for the known outliers. PCA compares the recovered subspaces against the generating directions and each other, with a minimum cross-library overlap of 0.99. This check is invariant to signs and rotations of the bases. SVD compares the ordered singular values and verifies that both compact decompositions reconstruct the input.
+Regression requires both holdout RMSEs below 0.5 on a unit-variance signal with response noise of 0.3. Cross-library predictive RMSE must stay below 10⁻⁶ for OLS, 10⁻⁴ for ridge, 10⁻³ for lasso and Elastic Net, and 10⁻² for SVR. SVC uses a linear kernel, C = 1, and 20 SmartCore training epochs. SVR uses a linear kernel, C = 10 / training rows, and loss epsilon 0.1. Both support-vector comparisons set optimizer tolerance to 10⁻⁵. Elastic Net uses SmartCore alpha 0.075 and L1 ratio 2/3, equivalent to Linfa penalty 0.05 and L1 ratio 0.5 under their respective loss conventions.
 
-Elastic Net fits the same centered design and objective. SmartCore uses alpha 0.075 and L1 ratio 2/3 for its squared-error convention, equivalent to Linfa's penalty 0.05 and L1 ratio 0.5. The libraries retain their native optimizers. The tree ensembles fit 15 bootstrapped Gini trees with the decision tree limits. SmartCore considers all features at each split, and Linfa draws the same number of columns with replacement per tree. K-means uses seeded k-means++ initialization and the libraries’ native stopping rules.
+Both trees fit one Gini split with at least ten observations to split and at least five per leaf. SmartCore's root is level one and Linfa's root is depth zero, so the corresponding limits are two and one. Deeper trees disagreed on held-out labels. SmartCore's forest considers all features at each split in the previous configuration, while Linfa's ensemble samples columns with replacement for each tree. The timing suite uses the matched stump and omits the forest/ensemble pair.
+
+All three clustering checks require identical partitions up to label renaming. K-means also compares Linfa's reported centroids to the empirical means of SmartCore's assigned clusters. DBSCAN requires identical noise masks and checks outlier recovery against the generating labels. PCA compares projection matrices and the reconstructed centered projections. SVD compares ordered singular values and checks both reconstructions against the input.
+
+Binary classification uses shuffled overlapping classes with four informative features and two correlated measurements. Regression uses eight informative features. Bernoulli Naive Bayes thresholds the binary classification features at zero and multinomial Naive Bayes uses Poisson counts with six informative features. K-means and hierarchical clustering use five generating blobs. DBSCAN includes 5% uniform outliers. PCA and SVD use three correlated latent factors with independent feature noise.
 
 ## Historical report
 

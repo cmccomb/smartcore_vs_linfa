@@ -27,53 +27,21 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Run tests and record model quality
-        shell: bash
-        run: |
-          mkdir -p target
-          cargo test --release --locked -- --show-output | tee target/benchmark-tests.log
-      - name: Smoke-test benchmark cases
-        if: github.ref != 'refs/heads/main'
-        run: cargo bench --locked --bench my_benchmark -- --test
-      - name: Run benchmarks
-        if: github.ref == 'refs/heads/main'
-        run: cargo bench --locked --bench my_benchmark -- --warm-up-time 1 --measurement-time 2 --sample-size 30
-      - name: Run preview benchmarks
-        if: github.ref != 'refs/heads/main'
-        run: cargo bench --locked --bench my_benchmark -- --warm-up-time 0.1 --measurement-time 0.25 --sample-size 10 --nresamples 1000 '/(Small|Medium)/'
-      - name: Record benchmark provenance
-        shell: bash
-        run: |
-          {
-            printf 'Generated (UTC): %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-            printf 'Source commit: %s\n' "$GITHUB_SHA"
-            printf 'Workflow run: %s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
-            printf 'Rayon threads: %s\n' "$RAYON_NUM_THREADS"
-            if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
-              printf '%s\n' 'Criterion sampling: flat, 1 s warm-up, 2 s target measurement, 30 samples (10 for the large Gaussian Naive Bayes pair)'
-            else
-              printf '%s\n' 'Criterion sampling: flat preview, 0.1 s warm-up, 0.25 s target measurement, 10 samples, small and medium cases'
-            fi
-            printf 'Rust toolchain: %s\n' "$(rustc --version)"
-            uname -sm
-            lscpu | sed -n '/^CPU(s):/p; /^Model name:/p'
-            cargo tree --locked --depth 1 --prefix none --color never
-          } > target/criterion/provenance.txt
-          sed -n 's/^Benchmark quality | //p' target/benchmark-tests.log > target/criterion/quality.txt
-          test -s target/criterion/quality.txt
-      - name: Build the results site
+      - name: Check parity, benchmark both orders, and build the site
         shell: bash
         run: |
           if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
-            python3 scripts/build_site.py target/criterion _site
+            python3 scripts/run_benchmarks.py target/benchmark-run _site
           else
-            python3 scripts/build_site.py target/criterion _site --preview
+            python3 scripts/run_benchmarks.py target/benchmark-run _site --preview
           fi
       - name: Verify packaged report
         run: |
           test -s _site/index.html
           test -s _site/timings.csv
+          test -s _site/samples.csv
           test -s _site/criterion/report/index.html
+          test -s _site/criterion/linfa-first/report/index.html
           test -s _site/criterion/provenance.txt
           test -s _site/criterion/quality.txt
       - name: Upload preview site
