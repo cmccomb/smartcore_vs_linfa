@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+from hashlib import sha256
 import json
 import math
 from pathlib import Path
@@ -116,7 +117,7 @@ def load_provenance(path):
     return fields
 
 
-def pool_measurements(measurements):
+def algorithm_ratios(measurements):
     by_algorithm = {}
     for case in measurements:
         by_algorithm.setdefault(case["algorithm"], []).append(case)
@@ -134,6 +135,20 @@ def pool_measurements(measurements):
             "sizes": [case["size"] for case in cases],
         })
 
+    return algorithms
+
+
+def pool_summary(name, members):
+    return {
+        "name": name,
+        "ratio": geometric_mean(algorithm["ratio"] for algorithm in members),
+        "algorithms": members,
+        "pairs": sum(len(algorithm["sizes"]) for algorithm in members),
+    }
+
+
+def pool_measurements(measurements):
+    algorithms = algorithm_ratios(measurements)
     tasks = list(dict.fromkeys(GROUPS.values()))
     groups = [
         ("Overall", tasks),
@@ -145,15 +160,19 @@ def pool_measurements(measurements):
     for name, categories in groups:
         members = [algorithm for algorithm in algorithms if algorithm["category"] in categories]
         if members:
-            ratios = [algorithm["ratio"] for algorithm in members]
-            pools.append({
-                "name": name,
-                "ratio": geometric_mean(ratios),
-                "box": box_summary(ratios),
-                "algorithms": members,
-                "pairs": sum(len(algorithm["sizes"]) for algorithm in members),
-            })
+            pools.append(pool_summary(name, members))
     return pools
+
+
+def pool_sizes(measurements):
+    by_task = {category: [] for category in ("", *dict.fromkeys(GROUPS.values()))}
+    for size in SIZES:
+        algorithms = algorithm_ratios(case for case in measurements if case["size"] == size)
+        for category, pools in by_task.items():
+            members = [algorithm for algorithm in algorithms if not category or algorithm["category"] == category]
+            if members:
+                pools.append(pool_summary(size, members))
+    return by_task
 
 
 def build(report, output, preview):
@@ -196,18 +215,23 @@ def build(report, output, preview):
         "provenance": provenance,
         "measurements": measurements,
         "pools": pool_measurements(measurements),
+        "size_pools": pool_sizes(measurements),
         "quality": quality,
         "sizes": {name: {"rows": rows, "features": features} for name, (rows, features) in SIZES.items()},
     }
 
     output.mkdir(parents=True, exist_ok=True)
     shutil.copytree(report, output / "criterion")
+    asset_hash = sha256()
     for asset in ("styles.css", "app.js"):
-        shutil.copyfile(SITE / asset, output / asset)
+        content = (SITE / asset).read_bytes()
+        (output / asset).write_bytes(content)
+        asset_hash.update(content)
 
     html = (SITE / "index.html").read_text()
     embedded = json.dumps(data, ensure_ascii=True, allow_nan=False).replace("<", "\\u003c")
-    (output / "index.html").write_text(html.replace("<!--BENCHMARK_DATA-->", embedded))
+    html = html.replace("<!--ASSET_VERSION-->", asset_hash.hexdigest()[:12]).replace("<!--BENCHMARK_DATA-->", embedded)
+    (output / "index.html").write_text(html)
 
     with (output / "timings.csv").open("w", newline="") as file:
         rows = csv.writer(file)
