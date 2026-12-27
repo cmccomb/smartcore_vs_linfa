@@ -50,9 +50,9 @@ jobs:
             printf 'Workflow run: %s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
             printf 'Rayon threads: %s\n' "$RAYON_NUM_THREADS"
             if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
-              printf '%s\n' 'Criterion sampling: 1 s warm-up, 2 s target measurement, 30 samples (10 for the large Gaussian Naive Bayes pair)'
+              printf '%s\n' 'Criterion sampling: flat, 1 s warm-up, 2 s target measurement, 30 samples (10 for the large Gaussian Naive Bayes pair)'
             else
-              printf '%s\n' 'Criterion sampling: preview, 0.1 s warm-up, 0.25 s target measurement, 10 samples, small and medium cases'
+              printf '%s\n' 'Criterion sampling: flat preview, 0.1 s warm-up, 0.25 s target measurement, 10 samples, small and medium cases'
             fi
             printf 'Rust toolchain: %s\n' "$(rustc --version)"
             uname -sm

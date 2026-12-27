@@ -13,20 +13,32 @@ from urllib.parse import quote
 
 GROUPS = {
     "Linear Regression": "Regression",
+    "Ridge Regression": "Regression",
+    "Lasso Regression": "Regression",
     "Elastic Net": "Regression",
     "Support Vector Regression": "Regression",
     "Logistic Regression": "Classification",
     "Decision Tree Classification": "Classification",
+    "Random Forest Classification": "Classification",
     "Gaussian Naive Bayes": "Classification",
+    "Bernoulli Naive Bayes": "Classification",
+    "Multinomial Naive Bayes": "Classification",
     "Support Vector Classification": "Classification",
     "K-Means Clustering": "Clustering",
     "DBSCAN Clustering": "Clustering",
+    "Hierarchical Clustering": "Clustering",
     "PCA": "Dimensionality reduction",
+    "SVD": "Dimensionality reduction",
 }
 SIZES = {
     "Small": (100, 10),
     "Medium": (1_000, 50),
     "Large": (10_000, 100),
+}
+SMALL_MEDIUM_ONLY = {
+    "Support Vector Regression",
+    "Support Vector Classification",
+    "Hierarchical Clustering",
 }
 LIBRARIES = {"Smart": "SmartCore", "Linfa": "Linfa"}
 SITE = Path(__file__).resolve().parents[1] / "site"
@@ -63,7 +75,7 @@ def sample_times(sample, case):
     return [elapsed / count for elapsed, count in zip(times, iters)]
 
 
-def load_measurements(report):
+def load_measurements(report, preview):
     cases = {}
     for path in sorted(report.glob("*/*/new/benchmark.json")):
         metadata = json.loads(path.read_text())
@@ -86,6 +98,11 @@ def load_measurements(report):
         report_path = path.parents[1] / "report/index.html"
         if not report_path.is_file():
             raise ValueError(f"Missing Criterion case report for {metadata['full_id']}")
+        if not preview and (
+            sample.get("sampling_mode") != "Flat"
+            or not (report_path.parent / "iteration_times.svg").is_file()
+        ):
+            raise ValueError(f"Missing flat-sampling iteration-time plot for {metadata['full_id']}")
         pair = cases.setdefault((algorithm, size), {})
         if library in pair:
             raise ValueError(f"Duplicate benchmark case: {metadata['full_id']}")
@@ -176,12 +193,12 @@ def pool_sizes(measurements):
 
 
 def build(report, output, preview):
-    cases = load_measurements(report)
+    cases = load_measurements(report, preview)
     expected = {
         (algorithm, size)
         for algorithm in GROUPS
         for size in SIZES
-        if size != "Large" or not algorithm.startswith("Support Vector")
+        if size != "Large" or algorithm not in SMALL_MEDIUM_ONLY
     }
     if not preview and set(cases) != expected:
         raise ValueError(f"Incomplete production run. Missing {sorted(expected - cases)}; extra {sorted(cases.keys() - expected)}")

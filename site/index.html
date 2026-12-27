@@ -84,7 +84,7 @@
       <div class="section-heading">
         <div>
           <h2>Model quality</h2>
-          <p>Held-out prediction agreement and recovery of known clusters and PCA subspaces. Quality checks run outside timing.</p>
+          <p>Held-out predictions, recovery of known clusters and PCA subspaces, and SVD reconstruction. Quality checks run outside timing.</p>
         </div>
         <a id="quality-link" href="criterion/quality.txt" hidden>Quality log</a>
       </div>
@@ -101,29 +101,34 @@
       <div class="method-grid">
         <article>
           <h3>Datasets</h3>
-          <p>Small is 100 × 10, medium is 1,000 × 50, and large is 10,000 × 100 (rows × features). Classification uses overlapping classes and correlated features. Regression has eight informative features and response noise. Clustering uses known blobs and PCA uses three known latent factors.</p>
+          <p>Small is 100 × 10, medium is 1,000 × 50, and large is 10,000 × 100 (rows × features). Classification uses overlapping classes and correlated features. Regression has eight informative features and response noise. Clustering uses known blobs and PCA and SVD use three known latent factors. Bernoulli uses binary inputs and multinomial Naive Bayes uses count data.</p>
         </article>
         <article>
           <h3>Timing protocol</h3>
-          <p>Criterion measures fitting and teardown, or cluster labeling for DBSCAN. Input generation and conversion happen first. The published run uses one Rayon thread, fixed seeds where available, and alternates which library runs first by size.</p>
+          <p>Criterion measures fitting and teardown, or producing labels for DBSCAN and hierarchical clustering. Each sample uses a fixed number of iterations, so the Criterion plots show average time per iteration. Input generation and conversion happen first. The published run uses one Rayon thread, fixed seeds where available, and alternates which library runs first by size.</p>
         </article>
         <article>
           <h3>Interpreting the results</h3>
-          <p>Boxes show the middle 50% of observations with the median marked inside. Whiskers reach the furthest observations within 1.5 times the box width from either quartile. Dots show observations beyond the whiskers. The 95% confidence intervals in the expanded rows describe uncertainty in the median. Prediction metrics use the same five folds within each medium task fixture. Adjusted Rand and PCA subspace overlap both reach 1 for full agreement.</p>
+          <p>Boxes show the middle 50% of observations with the median marked inside. Whiskers reach the furthest observations within 1.5 times the box width from either quartile. Dots show observations beyond the whiskers. The 95% confidence intervals in the expanded rows describe uncertainty in the median. Prediction metrics use the same five folds within each medium task fixture. Adjusted Rand and PCA subspace overlap both reach 1 for full agreement. SVD checks reconstruction error and singular-value agreement.</p>
         </article>
       </div>
       <details class="settings">
         <summary>Algorithm settings</summary>
         <dl>
           <div><dt>Linear regression</dt><dd>Ordinary least squares with an intercept.</dd></div>
+          <div><dt>Ridge and lasso</dt><dd>Ridge uses alpha 10 with an unpenalized intercept. Lasso uses centered features, SmartCore alpha 0.10, and Linfa penalty 0.05 to match the objectives.</dd></div>
           <div><dt>Elastic net</dt><dd>Shared centered features and the same objective. Linfa uses penalty 0.05 with L1 ratio 0.5. SmartCore uses alpha 0.075 and L1 ratio 2/3 to match its squared-error convention.</dd></div>
           <div><dt>Logistic regression</dt><dd>L2 penalty 1. Linfa uses a gradient tolerance of 10⁻⁸ and up to 1,000 iterations.</dd></div>
           <div><dt>Support vector methods</dt><dd>Linear kernels and solver tolerance 0.001. SVR uses C = 0.1 and loss epsilon 0.1. SVC uses C = 1. The optimizers use different stopping rules.</dd></div>
           <div><dt>Decision trees</dt><dd>Gini impurity, depth at most six, at least ten observations to split, and five per leaf. Libraries resolve split ties independently.</dd></div>
+          <div><dt>Random forests</dt><dd>Fifteen bootstrapped Gini trees with the decision tree limits. SmartCore uses all features at each split. Linfa draws the same number of feature columns with replacement for each tree.</dd></div>
           <div><dt>Gaussian naive Bayes</dt><dd>Empirical class priors and zero added variance smoothing.</dd></div>
+          <div><dt>Bernoulli and multinomial naive Bayes</dt><dd>Both use empirical class priors and additive smoothing of 1. Bernoulli takes pre-binarized inputs. Multinomial takes shared nonnegative integer counts.</dd></div>
           <div><dt>K-means</dt><dd>Five generating clusters and k = 5. One seeded k-means++ fit per library with up to ten iterations. Initial centers and stopping rules can differ.</dd></div>
           <div><dt>DBSCAN</dt><dd>Five minimum points and Euclidean radius 1.2 × √(2 × feature count). Five percent of points come from uniform background noise. SmartCore fits and predicts labels, and Linfa returns labels from one transform.</dd></div>
+          <div><dt>Hierarchical clustering</dt><dd>Single linkage cut at five clusters. Timing includes pairwise distances or the Gaussian kernel used to recover their ordering.</dd></div>
           <div><dt>PCA</dt><dd>Three components from a noisy latent-factor fixture. Both inputs are scaled by 1/√(rows − 1) before timing.</dd></div>
+          <div><dt>SVD</dt><dd>Compact decomposition with both sets of singular vectors and singular values sorted in descending order.</dd></div>
         </dl>
       </details>
       <div class="run-details">

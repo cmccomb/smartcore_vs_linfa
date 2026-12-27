@@ -1,6 +1,8 @@
 use linfa::prelude::*;
 use linfa_elasticnet::ElasticNet as LinfaElasticNet;
-use linfa_linear::LinearRegression as LinfaLinearRegression;
+use linfa_linear::{
+    LinearRegression as LinfaLinearRegression, TweedieRegressor, TweedieRegressorParams,
+};
 use linfa_svm::{Svm as LinfaSvm, SvmParams};
 
 use ndarray::{Array1, Array2, Axis, Ix1};
@@ -9,7 +11,9 @@ use smartcore::{
     linalg::basic::matrix::DenseMatrix,
     linear::{
         elastic_net::{ElasticNet as SCElasticNet, ElasticNetParameters},
+        lasso::{Lasso as SCLasso, LassoParameters},
         linear_regression::{LinearRegression as SCLinearRegression, LinearRegressionParameters},
+        ridge_regression::{RidgeRegression as SCRidge, RidgeRegressionParameters},
     },
     svm::{
         svr::{SVRParameters, SVR as SCSVR},
@@ -26,6 +30,41 @@ const SVR_LOSS_EPSILON: f64 = 0.1;
 const SVR_TOLERANCE: f64 = 1e-3;
 const ELASTIC_NET_PENALTY: f64 = 0.05;
 const ELASTIC_NET_L1_RATIO: f64 = 0.5;
+const LASSO_PENALTY: f64 = 0.05;
+const RIDGE_ALPHA: f64 = 10.0;
+
+fn smartcore_ridge_params() -> RidgeRegressionParameters<f64> {
+    RidgeRegressionParameters::default()
+        .with_alpha(RIDGE_ALPHA)
+        .with_normalize(false)
+        .with_fit_intercept(true)
+}
+
+fn linfa_ridge_params() -> TweedieRegressorParams<f64> {
+    TweedieRegressor::params()
+        .power(0.0)
+        .alpha(RIDGE_ALPHA)
+        .fit_intercept(true)
+        .tol(1e-8)
+        .max_iter(1000)
+}
+
+fn smartcore_lasso_params() -> LassoParameters {
+    // The interior-point solver uses squared error. Linfa uses half-squared error.
+    LassoParameters::default()
+        .with_alpha(2.0 * LASSO_PENALTY)
+        .with_normalize(false)
+        .with_tol(1e-6)
+        .with_max_iter(1000)
+}
+
+fn linfa_lasso_params() -> linfa_elasticnet::ElasticNetParams<f64> {
+    LinfaElasticNet::params()
+        .penalty(LASSO_PENALTY)
+        .l1_ratio(1.0)
+        .tolerance(1e-6)
+        .max_iterations(1000)
+}
 
 fn smartcore_elastic_net_params() -> ElasticNetParameters {
     // SmartCore uses squared error and Linfa uses half-squared error.
@@ -164,6 +203,26 @@ pub fn linfa_linear_regression(dataset: &Dataset<f64, f64, Ix1>) {
     black_box(LinfaLinearRegression::new().fit(dataset).unwrap());
 }
 
+/// Fit ridge regression with SmartCore using an unpenalized intercept.
+pub fn smartcore_ridge_regression(x: &DenseMatrix<f64>, y: &Vec<f64>) {
+    black_box(SCRidge::fit(x, y, smartcore_ridge_params()).unwrap());
+}
+
+/// Fit ridge regression with Linfa's Gaussian generalized linear model.
+pub fn linfa_ridge_regression(dataset: &Dataset<f64, f64, Ix1>) {
+    black_box(linfa_ridge_params().fit(dataset).unwrap());
+}
+
+/// Fit lasso regression with SmartCore on centered features.
+pub fn smartcore_lasso_regression(x: &DenseMatrix<f64>, y: &Vec<f64>) {
+    black_box(SCLasso::fit(x, y, smartcore_lasso_params()).unwrap());
+}
+
+/// Fit lasso regression with Linfa on centered features.
+pub fn linfa_lasso_regression(dataset: &Dataset<f64, f64, Ix1>) {
+    black_box(linfa_lasso_params().fit(dataset).unwrap());
+}
+
 /// Smartcore linear regression
 ///
 /// # Panics
@@ -269,6 +328,28 @@ mod tests {
                     .unwrap()
                     .predict(&centered_holdout),
             );
+            check(
+                "Ridge Regression",
+                SCRidge::fit(&train_x, &train_y, smartcore_ridge_params())
+                    .unwrap()
+                    .predict(&holdout_x)
+                    .unwrap(),
+                linfa_ridge_params()
+                    .fit(&train)
+                    .unwrap()
+                    .predict(holdout.records()),
+            );
+            check(
+                "Lasso Regression",
+                SCLasso::fit(&centered_train_x, &train_y, smartcore_lasso_params())
+                    .unwrap()
+                    .predict(&centered_holdout_x)
+                    .unwrap(),
+                linfa_lasso_params()
+                    .fit(&centered_train)
+                    .unwrap()
+                    .predict(&centered_holdout),
+            );
             let params = smartcore_svr_params();
             check(
                 "Support Vector Regression",
@@ -290,7 +371,8 @@ mod tests {
             assert!(smart < 0.45 && linfa < 0.45, "{name} RMSE {smart}, {linfa}");
             let maximum_gap = match name {
                 "Linear Regression" => 1e-6,
-                "Elastic Net" => 0.01,
+                "Ridge Regression" => 1e-4,
+                "Elastic Net" | "Lasso Regression" => 0.01,
                 _ => 0.09,
             };
             assert!(gap < maximum_gap, "{name} prediction RMSE {gap}");
