@@ -284,8 +284,15 @@ function drawChart() {
   if (!measuredAtSize.length && data.preview) {
     notes.push("This preview sampled the small and medium fixtures.");
   }
-  if (size === "Large" && (!category || category === "Regression" || category === "Classification")) {
-    notes.push("The support vector benchmarks run at small and medium sizes.");
+  if (size === "Large" && measuredAtSize.length) {
+    const available = new Set(visible.map((row) => row.algorithm));
+    const missing = [...new Set(data.measurements
+      .filter((row) => (!category || row.category === category) && !available.has(row.algorithm))
+      .map((row) => row.algorithm))];
+    if (missing.length) {
+      const list = new Intl.ListFormat("en-US").format(missing);
+      notes.push(list + (missing.length === 1 ? " runs" : " run") + " at small and medium sizes.");
+    }
   }
   if (data.preview) notes.push(previewNote());
   if (visible.length) notes.push("Open an algorithm for a closer look at its samples, median confidence intervals, and Criterion details.");

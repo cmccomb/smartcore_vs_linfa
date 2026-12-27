@@ -444,6 +444,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kodama"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a44f3a71a44fbf49ce38152db7dc9adf959d4fe5c29344cd1858bdbda8d9091"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -507,6 +516,32 @@ dependencies = [
  "approx 0.5.1",
  "linfa",
  "linfa-linalg",
+ "ndarray 0.16.1",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "linfa-ensemble"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27a61d8f5f19a36d24ac02fea4bca8671269f0fdd9e027fc6b63ac357da5e2dd"
+dependencies = [
+ "linfa",
+ "linfa-trees",
+ "ndarray 0.16.1",
+ "ndarray-rand",
+ "rand 0.8.8",
+]
+
+[[package]]
+name = "linfa-hierarchical"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92712fb9605e774659f784dbdfcc31e13bad5c2ec5fbc0d71511064c82cc9812"
+dependencies = [
+ "kodama",
+ "linfa",
+ "linfa-kernel",
  "ndarray 0.16.1",
  "thiserror 2.0.24",
 ]
@@ -1191,6 +1226,10 @@ dependencies = [
  "linfa-bayes",
  "linfa-clustering",
  "linfa-elasticnet",
+ "linfa-ensemble",
+ "linfa-hierarchical",
+ "linfa-kernel",
+ "linfa-linalg",
  "linfa-linear",
  "linfa-logistic",
  "linfa-reduction",

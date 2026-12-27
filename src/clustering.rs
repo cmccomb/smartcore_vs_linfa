@@ -1,5 +1,7 @@
 use linfa::prelude::*;
 use linfa_clustering::{Dbscan as LinfaDbscan, KMeans as LinfaKMeans};
+use linfa_hierarchical::{HierarchicalCluster, Method};
+use linfa_kernel::{Kernel, KernelMethod};
 use ndarray::{Array1, Array2, Ix1};
 use rand::distributions::Uniform;
 use rand::rngs::StdRng;
@@ -8,6 +10,7 @@ use rand::{Rng, SeedableRng};
 use rand_distr::{Distribution, Normal};
 use smartcore::{
     cluster::{
+        agglomerative::{AgglomerativeClustering, AgglomerativeClusteringParameters},
         dbscan::{DBSCANParameters, DBSCAN as SCDBSCAN},
         kmeans::{KMeans as SCKMeans, KMeansParameters},
     },
@@ -54,6 +57,37 @@ fn smartcore_dbscan_labels(x: &DenseMatrix<f64>) -> Vec<i32> {
         .with_min_samples(DBSCAN_MIN_POINTS)
         .with_eps(dbscan_radius(x.shape().1));
     SmartcoreDbscan::fit(x, params).unwrap().predict(x).unwrap()
+}
+
+fn smartcore_hierarchical_labels(x: &DenseMatrix<f64>) -> Vec<usize> {
+    let params = AgglomerativeClusteringParameters::default().with_n_clusters(KMEANS_CLUSTERS);
+    AgglomerativeClustering::<f64, u32, DenseMatrix<f64>, Vec<u32>>::fit(x, params)
+        .unwrap()
+        .labels
+}
+
+fn linfa_hierarchical_labels(records: &Array2<f64>) -> Vec<usize> {
+    // Linfa takes negative log similarity. With this kernel that preserves the
+    // squared Euclidean distance ordering used by SmartCore.
+    let kernel = Kernel::params()
+        .method(KernelMethod::Gaussian(128.0 * records.ncols() as f64))
+        .transform(records);
+    HierarchicalCluster::default()
+        .with_method(Method::Single)
+        .num_clusters(KMEANS_CLUSTERS)
+        .transform(kernel)
+        .unwrap()
+        .targets
+}
+
+/// Produce five single-linkage cluster labels from the SmartCore matrix.
+pub fn smartcore_hierarchical_clustering(x: &DenseMatrix<f64>) {
+    black_box(smartcore_hierarchical_labels(x));
+}
+
+/// Produce five single-linkage cluster labels from the records, including the kernel build.
+pub fn linfa_hierarchical_clustering(records: &Array2<f64>) {
+    black_box(linfa_hierarchical_labels(records));
 }
 
 /// Convert a `SmartCore` unsupervised dataset into a dense ndarray matrix.
@@ -237,6 +271,20 @@ mod tests {
             1.0
         } else {
             (both - expected) / (max - expected)
+        }
+    }
+
+    #[test]
+    fn benchmark_quality_hierarchical() {
+        for size in [TestSize::Small, TestSize::Medium] {
+            let (records, truth) = make_seeded_blobs(size, "clustering", KMEANS_CLUSTERS, 0);
+            let smart = smartcore_hierarchical_labels(&array2_to_dense_matrix(&records).unwrap());
+            let linfa = linfa_hierarchical_labels(&records);
+            let smart_truth = adjusted_rand(&truth, &smart);
+            let linfa_truth = adjusted_rand(&truth, &linfa);
+            let parity = adjusted_rand(&smart, &linfa);
+            println!("Benchmark quality | Hierarchical Clustering ({size}): Adjusted Rand versus known clusters {smart_truth:.3} for SmartCore and {linfa_truth:.3} for Linfa. Cross-library agreement {parity:.3}");
+            assert!(smart_truth >= 0.95 && linfa_truth >= 0.95 && parity >= 0.99);
         }
     }
 

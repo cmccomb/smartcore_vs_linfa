@@ -1,10 +1,11 @@
 use linfa::prelude::*;
+use linfa_linalg::svd::{SvdSort, SVD as LinfaSvd};
 use linfa_reduction::Pca as LinfaPca;
 use ndarray::{Array2, Ix1};
 use rand_distr::{Distribution, Normal};
 use smartcore::{
     decomposition::pca::{PCAParameters, PCA as SCPCA},
-    linalg::basic::matrix::DenseMatrix,
+    linalg::{basic::matrix::DenseMatrix, traits::svd::SVDDecomposable},
 };
 use std::hint::black_box;
 
@@ -69,11 +70,46 @@ pub fn smartcore_pca(x: &DenseMatrix<f64>) {
     black_box(SCPCA::fit(x, PCAParameters::default().with_n_components(COMPONENTS)).unwrap());
 }
 
+/// Compute the compact SVD, including both sets of singular vectors.
+pub fn smartcore_svd(records: &DenseMatrix<f64>) {
+    black_box(records.svd().unwrap());
+}
+
+/// Compute the compact SVD and sort the singular values and vectors in descending order.
+pub fn linfa_svd(records: &Array2<f64>) {
+    black_box(records.svd(true, true).unwrap().sort_svd_desc());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::array2_to_dense_matrix;
     use smartcore::linalg::basic::arrays::Array;
+
+    #[test]
+    fn benchmark_quality_svd() {
+        for size in [TestSize::Small, TestSize::Medium, TestSize::Large] {
+            let records = pca_records(size);
+            let dense = array2_to_dense_matrix(&records).unwrap();
+            let smart = dense.svd().unwrap();
+            let (linfa_u, linfa_s, linfa_vt) = records.svd(true, true).unwrap().sort_svd_desc();
+            let matrix = |dense: &DenseMatrix<f64>| {
+                Array2::from_shape_fn(dense.shape(), |(row, col)| *dense.get((row, col)))
+            };
+            let smart_s = ndarray::Array1::from_vec(smart.s);
+            let smart_reconstructed = (matrix(&smart.U) * &smart_s).dot(&matrix(&smart.V).t());
+            let linfa_reconstructed = (linfa_u.unwrap() * &linfa_s).dot(&linfa_vt.unwrap());
+            let norm = |x: &Array2<f64>| x.mapv(|v| v * v).sum().sqrt();
+            let scale = norm(&records);
+            let smart_error = norm(&(smart_reconstructed - &records)) / scale;
+            let linfa_error = norm(&(linfa_reconstructed - &records)) / scale;
+            let value_gap = (&smart_s - &linfa_s)
+                .mapv(|v| v.abs())
+                .fold(0.0_f64, |a, &b| a.max(b));
+            println!("Benchmark quality | SVD ({size}): Relative reconstruction error {smart_error:.2e} for SmartCore and {linfa_error:.2e} for Linfa. Maximum singular-value difference {value_gap:.2e}");
+            assert!(smart_error < 1e-8 && linfa_error < 1e-8 && value_gap < 1e-8);
+        }
+    }
 
     #[test]
     fn benchmark_quality_pca() {
