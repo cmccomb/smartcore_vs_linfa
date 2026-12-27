@@ -222,13 +222,15 @@ def build(report, output, preview):
 
     output.mkdir(parents=True, exist_ok=True)
     shutil.copytree(report, output / "criterion")
+    asset_hash = sha256()
     for asset in ("styles.css", "app.js"):
-        shutil.copyfile(SITE / asset, output / asset)
+        content = (SITE / asset).read_bytes()
+        (output / asset).write_bytes(content)
+        asset_hash.update(content)
 
     html = (SITE / "index.html").read_text()
     embedded = json.dumps(data, ensure_ascii=True, allow_nan=False).replace("<", "\\u003c")
-    app_version = sha256((output / "app.js").read_bytes()).hexdigest()[:12]
-    html = html.replace("<!--APP_VERSION-->", app_version).replace("<!--BENCHMARK_DATA-->", embedded)
+    html = html.replace("<!--ASSET_VERSION-->", asset_hash.hexdigest()[:12]).replace("<!--BENCHMARK_DATA-->", embedded)
     (output / "index.html").write_text(html)
 
     with (output / "timings.csv").open("w", newline="") as file:
