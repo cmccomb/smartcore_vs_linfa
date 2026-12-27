@@ -58,10 +58,14 @@ function showRun() {
   }
 }
 
+function boxValues(box) {
+  return [box.lower, box.upper, ...box.outliers];
+}
+
 function makeScale(rows) {
-  const times = rows.flatMap((row) => Object.values(row.times));
-  const lower = Math.floor(Math.log10(Math.min(...times.map((row) => row.lower_ns))));
-  const upper = Math.max(lower + 1, Math.ceil(Math.log10(Math.max(...times.map((row) => row.upper_ns)))));
+  const samples = rows.flatMap((row) => Object.values(row.times).flatMap(({ box }) => boxValues(box)));
+  const lower = Math.floor(Math.log10(Math.min(...samples)));
+  const upper = Math.max(lower + 1, Math.ceil(Math.log10(Math.max(...samples))));
   const step = Math.ceil((upper - lower) / 5);
   const ticks = [];
   for (let power = lower; power < upper; power += step) ticks.push(10 ** power);
@@ -97,15 +101,38 @@ function makePlot(scale, parity) {
   return plot;
 }
 
-function makeTrace(row, library, scale) {
-  const track = element("span", "trace " + library.color);
-  const interval = element("span", "interval");
-  const point = element("span", "point");
-  interval.style.left = scale.percent(row.lower_ns) + "%";
-  interval.style.width = scale.percent(row.upper_ns) - scale.percent(row.lower_ns) + "%";
-  point.style.left = scale.percent(row.median_ns) + "%";
-  track.append(interval, point);
+function plotMark(className, value, scale, end = value) {
+  const mark = element("span", className);
+  const left = scale.percent(value);
+  mark.style.left = left + "%";
+  if (end !== value) mark.style.width = scale.percent(end) - left + "%";
+  return mark;
+}
+
+function makeBox(box, style, scale) {
+  const track = element("span", "trace " + style);
+  track.append(
+    plotMark("whisker", box.lower, scale, box.upper),
+    plotMark("quartiles", box.q1, scale, box.q3),
+    plotMark("median", box.median, scale),
+    ...box.outliers.map((outlier) => plotMark("outlier", outlier, scale))
+  );
   return track;
+}
+
+function samplePlot(box, library) {
+  const values = boxValues(box);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const scale = { percent: (value) => min === max ? 50 : (value - min) / (max - min) * 100 };
+  const plot = element("span", "plot sample-plot");
+  plot.setAttribute("aria-hidden", "true");
+  plot.append(makeBox(box, library.color, scale));
+  const limits = element("span", "sample-limits");
+  limits.append(element("span", "", time(min)), element("span", "", time(max)));
+  const figure = element("div", "sample-distribution");
+  figure.append(plot, limits);
+  return figure;
 }
 
 function caseRow(row, scale) {
@@ -120,7 +147,7 @@ function caseRow(row, scale) {
   const expanded = element("div", "case-details");
   for (const library of libraries) {
     const measurement = row.times[library.id];
-    plot.append(makeTrace(measurement, library, scale));
+    plot.append(makeBox(measurement.box, library.color, scale));
 
     const value = element("span", library.color);
     value.append(element("span", "sr-only", library.name + " "), time(measurement.median_ns));
@@ -132,6 +159,8 @@ function caseRow(row, scale) {
     link.setAttribute("aria-label", library.name + " Criterion detail for " + row.algorithm);
     detail.append(
       element("strong", "", library.name + " · " + time(measurement.median_ns)),
+      samplePlot(measurement.box, library),
+      element("span", "range", "Middle 50% " + time(measurement.box.q1) + " to " + time(measurement.box.q3)),
       element("span", "range", "95% interval " + time(measurement.lower_ns) + " to " + time(measurement.upper_ns)),
       element("span", "range", measurement.samples + " measured samples"),
       link
@@ -158,12 +187,11 @@ function poolRow(pool, scale) {
     count + (count === 1 ? " algorithm" : " algorithms") + " · " + pool.pairs + (pool.pairs === 1 ? " pair" : " pairs")));
 
   const plot = makePlot(scale, 1);
-  const marker = element("span", "point pooled-point");
-  marker.style.left = scale.percent(pool.ratio) + "%";
-  plot.append(marker);
+  if (count > 1) plot.append(makeBox(pool.box, "pooled", scale));
+  plot.append(plotMark("pooled-point", pool.ratio, scale));
 
   const value = element("span", "pooled-value");
-  value.append(element("span", "sr-only", "SmartCore / Linfa ratio "), formatRatio(pool.ratio));
+  value.append(element("span", "sr-only", "SmartCore / Linfa geometric mean "), formatRatio(pool.ratio));
   const chevron = element("span", "chevron");
   chevron.setAttribute("aria-hidden", "true");
   header.append(name, plot, value, chevron);
@@ -175,6 +203,10 @@ function poolRow(pool, scale) {
     label.append(algorithm.name, element("span", "range", algorithm.sizes.join(", ")));
     item.append(label, element("strong", "", formatRatio(algorithm.ratio)));
     components.append(item);
+  }
+  if (count > 1) {
+    const middle = element("li", "range", "Middle 50% " + formatRatio(pool.box.q1) + " to " + formatRatio(pool.box.q3));
+    components.prepend(middle);
   }
   details.append(header, components);
   return details;
@@ -199,16 +231,17 @@ function drawPools(category) {
   if (!pools.length) {
     chart.append(element("p", "empty", "No timings in this run for the selected task."));
   } else {
-    const extent = Math.max(1, Math.ceil(Math.max(...data.pools.map((pool) => Math.abs(Math.log10(pool.ratio))))));
+    const ratios = data.pools.flatMap((pool) => boxValues(pool.box));
+    const extent = Math.max(1, Math.ceil(Math.max(...ratios.map((ratio) => Math.abs(Math.log10(ratio))))));
     const scale = {
       ticks: [10 ** -extent, 1, 10 ** extent],
       percent: (value) => (Math.log10(value) / extent + 1) * 50,
     };
-    chart.append(chartAxis(scale, formatRatio, "Group", "SmartCore / Linfa"),
+    chart.append(chartAxis(scale, formatRatio, "Group", "Geometric mean"),
       ...pools.map((pool) => poolRow(pool, scale)));
   }
   get("results-note").textContent = [
-    "Each algorithm contributes equally after its measured sizes are combined. Open a group to see which comparisons it includes.",
+    "Each algorithm contributes one ratio, averaged across its measured sizes.",
     previewNote(),
   ].filter(Boolean).join(" ");
 }
@@ -219,8 +252,8 @@ function drawChart() {
   const chart = get("chart");
   const pooled = size === "Pooled";
   get("results-description").textContent = pooled ?
-    "Geometric averages of paired median time ratios across measured sizes." :
-    "Median time per case, with 95% bootstrap confidence intervals.";
+    "Boxes compare timing ratios across algorithms. Diamonds mark geometric means." :
+    "Box plots show the spread of timing samples for each library.";
   get("timing-legend").hidden = pooled;
   get("scale-label").textContent = pooled ?
     "Log scale · SmartCore shorter below 1× · Linfa shorter above 1×" : "Log scale · shorter times to the left";
@@ -251,7 +284,7 @@ function drawChart() {
     notes.push("The support vector benchmarks run at small and medium sizes.");
   }
   if (data.preview) notes.push(previewNote());
-  if (visible.length) notes.push("Open an algorithm to see its confidence intervals, sample counts, and Criterion details.");
+  if (visible.length) notes.push("Open an algorithm for a closer look at its samples, median confidence intervals, and Criterion details.");
   get("results-note").textContent = notes.join(" ");
 }
 
