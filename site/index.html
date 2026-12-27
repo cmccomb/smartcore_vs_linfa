@@ -7,7 +7,7 @@
   <title>SmartCore vs Linfa · Rust ML Benchmarks</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
-  <script src="app.js" defer></script>
+  <script src="app.js?v=<!--APP_VERSION-->" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#results">Skip to benchmark results</a>
@@ -49,13 +49,19 @@
               <label for="pooled">Pooled</label>
             </div>
           </fieldset>
-          <label class="category-filter" for="category">Task
+          <label class="chart-filter" for="category">Task
             <select id="category">
               <option value="">All tasks</option>
               <option>Regression</option>
               <option>Classification</option>
               <option>Clustering</option>
               <option>Dimensionality reduction</option>
+            </select>
+          </label>
+          <label id="group-filter" class="chart-filter" for="pool-group" hidden>Group by
+            <select id="pool-group">
+              <option value="category">Category</option>
+              <option value="size">Dataset size</option>
             </select>
           </label>
           <p id="dataset-description" class="dataset-description" aria-live="polite"></p>

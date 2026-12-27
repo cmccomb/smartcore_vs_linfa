@@ -178,16 +178,21 @@ function caseRow(row, scale) {
 
 const formatRatio = (value) => number.format(value) + "×";
 
-function poolRow(pool, scale) {
+function describeSize(size) {
+  const { rows, features } = data.sizes[size];
+  return integer.format(rows) + " rows × " + features + " features";
+}
+
+function poolRow(pool, scale, bySize) {
   const details = element("details", "case");
   const header = element("summary", "chart-grid");
   const name = element("span");
   const count = pool.algorithms.length;
+  const coverage = bySize ? describeSize(pool.name) : pool.pairs + (pool.pairs === 1 ? " pair" : " pairs");
   name.append(element("span", "case-name", pool.name), element("span", "case-category",
-    count + (count === 1 ? " algorithm" : " algorithms") + " · " + pool.pairs + (pool.pairs === 1 ? " pair" : " pairs")));
+    count + (count === 1 ? " algorithm" : " algorithms") + " · " + coverage));
 
   const plot = makePlot(scale, 1);
-  if (count > 1) plot.append(makeBox(pool.box, "pooled", scale));
   plot.append(plotMark("pooled-point", pool.ratio, scale));
 
   const value = element("span", "pooled-value");
@@ -199,14 +204,10 @@ function poolRow(pool, scale) {
   const components = element("ul", "pooled-components");
   for (const algorithm of pool.algorithms) {
     const item = element("li");
-    const label = element("span");
-    label.append(algorithm.name, element("span", "range", algorithm.sizes.join(", ")));
+    const label = element("span", "", algorithm.name);
+    if (!bySize) label.append(element("span", "range", algorithm.sizes.join(", ")));
     item.append(label, element("strong", "", formatRatio(algorithm.ratio)));
     components.append(item);
-  }
-  if (count > 1) {
-    const middle = element("li", "range", "Middle 50% " + formatRatio(pool.box.q1) + " to " + formatRatio(pool.box.q3));
-    components.prepend(middle);
   }
   details.append(header, components);
   return details;
@@ -221,7 +222,8 @@ function previewNote() {
 
 function drawPools(category) {
   const chart = get("chart");
-  const pools = data.pools.filter((pool) => !category || pool.name === category);
+  const bySize = get("pool-group").value === "size";
+  const pools = bySize ? data.size_pools[category] : data.pools.filter((pool) => !category || pool.name === category);
   const measured = data.measurements.filter((row) => !category || row.category === category);
   const sizeCount = new Set(measured.map((row) => row.size)).size;
   get("dataset-description").textContent = measured.length + " measured pairs across " +
@@ -231,17 +233,20 @@ function drawPools(category) {
   if (!pools.length) {
     chart.append(element("p", "empty", "No timings in this run for the selected task."));
   } else {
-    const ratios = data.pools.flatMap((pool) => boxValues(pool.box));
-    const extent = Math.max(1, Math.ceil(Math.max(...ratios.map((ratio) => Math.abs(Math.log10(ratio))))));
+    const allPools = [...data.pools, ...Object.values(data.size_pools).flat()];
+    const extent = Math.max(1, Math.ceil(Math.max(...allPools.map((pool) => Math.abs(Math.log10(pool.ratio))))));
     const scale = {
       ticks: [10 ** -extent, 1, 10 ** extent],
       percent: (value) => (Math.log10(value) / extent + 1) * 50,
     };
-    chart.append(chartAxis(scale, formatRatio, "Group", "Geometric mean"),
-      ...pools.map((pool) => poolRow(pool, scale)));
+    chart.append(chartAxis(scale, formatRatio, bySize ? "Dataset size" : "Category", "Geometric mean"),
+      ...pools.map((pool) => poolRow(pool, scale, bySize)));
   }
+  const coverageVaries = bySize && new Set(pools.map((pool) => pool.algorithms.map(({ name }) => name).join(","))).size > 1;
   get("results-note").textContent = [
-    "Each algorithm contributes one ratio, averaged across its measured sizes.",
+    bySize ? "Each measured algorithm contributes one ratio per size." :
+      "Each algorithm contributes one ratio, averaged across its measured sizes.",
+    coverageVaries ? "Algorithm coverage varies by size. Expand a row to see its algorithms." : "",
     previewNote(),
   ].filter(Boolean).join(" ");
 }
@@ -252,9 +257,10 @@ function drawChart() {
   const chart = get("chart");
   const pooled = size === "Pooled";
   get("results-description").textContent = pooled ?
-    "Boxes compare timing ratios across algorithms. Diamonds mark geometric means." :
+    "Diamonds show geometric means of SmartCore / Linfa timing ratios." :
     "Box plots show the spread of timing samples for each library.";
   get("timing-legend").hidden = pooled;
+  get("group-filter").hidden = !pooled;
   get("scale-label").textContent = pooled ?
     "Log scale · SmartCore shorter below 1× · Linfa shorter above 1×" : "Log scale · shorter times to the left";
   chart.replaceChildren();
@@ -265,10 +271,8 @@ function drawChart() {
   chart.setAttribute("aria-label", "Comparison of training times");
   const measuredAtSize = data.measurements.filter((row) => row.size === size);
   const visible = measuredAtSize.filter((row) => !category || row.category === category);
-  const { rows, features } = data.sizes[size];
   get("dataset-description").textContent =
-    integer.format(rows) + " rows × " + features + " features · " +
-    visible.length + (visible.length === 1 ? " comparison" : " comparisons");
+    describeSize(size) + " · " + visible.length + (visible.length === 1 ? " comparison" : " comparisons");
 
   if (visible.length) {
     const scale = makeScale(measuredAtSize);
@@ -320,6 +324,7 @@ document.querySelectorAll('input[name="size"]').forEach((input) => {
   input.addEventListener("change", drawChart);
 });
 get("category").addEventListener("change", drawChart);
+get("pool-group").addEventListener("change", drawChart);
 showRun();
 drawChart();
 showQuality();
