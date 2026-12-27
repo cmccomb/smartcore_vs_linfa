@@ -27,6 +27,15 @@ use std::{collections::HashMap, sync::LazyLock};
 use super::{seeded_rng, TestSize};
 use crate::array2_to_dense_matrix;
 
+const LOGISTIC_ALPHA: f64 = 1.0;
+
+fn linfa_logistic_params() -> LinfaLogisticRegression<f64> {
+    LinfaLogisticRegression::default()
+        .alpha(LOGISTIC_ALPHA)
+        .gradient_tolerance(1e-8)
+        .max_iterations(1000)
+}
+
 /// Convert a `SmartCore` classification dataset into dense ndarray arrays.
 ///
 /// # Panics
@@ -169,7 +178,8 @@ pub fn get_linfa_classification_data_as_bool(size: &TestSize) -> Dataset<f64, bo
 /// smartcore_logistic_regression(&x, &y);
 /// ```
 pub fn smartcore_logistic_regression(x: &DenseMatrix<f64>, y: &Vec<u32>) {
-    SCLogisticRegression::fit(x, y, LogisticRegressionParameters::default()).unwrap();
+    let params = LogisticRegressionParameters::default().with_alpha(LOGISTIC_ALPHA);
+    SCLogisticRegression::fit(x, y, params).unwrap();
 }
 
 /// linfa logistic regression
@@ -182,11 +192,7 @@ pub fn smartcore_logistic_regression(x: &DenseMatrix<f64>, y: &Vec<u32>) {
 /// linfa_logistic_regression(&get_linfa_classification_data(&TestSize::Small));
 /// ```
 pub fn linfa_logistic_regression(dataset: &Dataset<f64, usize, Ix1>) {
-    LinfaLogisticRegression::default()
-        .gradient_tolerance(1e-8)
-        .max_iterations(1000)
-        .fit(dataset)
-        .unwrap();
+    linfa_logistic_params().fit(dataset).unwrap();
 }
 
 /// Decision tree smartcore
@@ -285,6 +291,39 @@ pub fn linfa_svm_classifier(dataset: &Dataset<f64, bool, Ix1>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn benchmark_quality_logistic_regression() {
+        let (train, holdout) =
+            get_linfa_classification_data(&TestSize::Medium).split_with_ratio(0.8);
+        let train_x = array2_to_dense_matrix(train.records()).unwrap();
+        let train_y = train.targets().mapv(|label| label as u32).to_vec();
+        let holdout_x = array2_to_dense_matrix(holdout.records()).unwrap();
+        let smart = SCLogisticRegression::fit(
+            &train_x,
+            &train_y,
+            LogisticRegressionParameters::default().with_alpha(LOGISTIC_ALPHA),
+        )
+        .unwrap();
+        let linfa = linfa_logistic_params().fit(&train).unwrap();
+
+        let smart_predictions = smart.predict(&holdout_x).unwrap();
+        let linfa_predictions = linfa.predict(holdout.records());
+        let correct_smart = smart_predictions
+            .iter()
+            .zip(holdout.targets())
+            .filter(|&(&prediction, &label)| prediction as usize == label)
+            .count();
+        let correct_linfa = linfa_predictions
+            .iter()
+            .zip(holdout.targets())
+            .filter(|(prediction, label)| prediction == label)
+            .count();
+        let n = holdout.nsamples();
+        println!("Benchmark quality | Logistic regression (medium holdout): SmartCore {correct_smart}/{n} correct, Linfa {correct_linfa}/{n} correct");
+        assert!(correct_smart * 100 >= n * 99);
+        assert!(correct_linfa * 100 >= n * 99);
+    }
 
     #[test]
     fn classification_data_is_deterministic() {

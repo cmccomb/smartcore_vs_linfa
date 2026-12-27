@@ -6,33 +6,88 @@ on:
   pull_request:
     branches: [ main ]
   schedule:
-  - cron: "0 0 1 * *"
+    - cron: "0 0 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmarks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  benchmark:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
-      - name: install dependencies
-        run: sudo apt-get install libopenblas-dev gfortran
-      - name: run tests
-        run: cargo test
-      - name: run the benchmark
-        run: cargo bench --verbose
-      - name: move new files to criterion folder
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run tests and record model quality
+        shell: bash
         run: |
-          rm -rf criterion
-          cp -r target/criterion .
-          rm -rf target
-      - name: setup git config
+          mkdir -p target
+          cargo test --release --locked -- --show-output | tee target/benchmark-tests.log
+      - name: Smoke-test benchmark cases
+        if: github.ref != 'refs/heads/main'
+        run: cargo bench --locked --bench my_benchmark -- --test
+      - name: Run benchmarks
+        if: github.ref == 'refs/heads/main'
+        run: cargo bench --locked --bench my_benchmark -- --warm-up-time 1 --measurement-time 2 --sample-size 30
+      - name: Record benchmark provenance
+        if: github.ref == 'refs/heads/main'
+        shell: bash
         run: |
-          git config user.name "GitHub Actions Bot"
-          git config user.email "<>"
-      - name: commit
+          {
+            printf 'Generated (UTC): %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+            printf 'Source commit: %s\n' "$GITHUB_SHA"
+            printf 'Workflow run: %s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            printf '%s\n' 'Criterion sampling: 1 s warm-up, 2 s target measurement, 30 samples (10 for the large Gaussian Naive Bayes pair)'
+            rustc --version
+            uname -sm
+            lscpu | sed -n '/^CPU(s):/p; /^Model name:/p'
+            cargo tree --locked --depth 1 --prefix none --color never
+          } > target/criterion/provenance.txt
+          sed -n 's/^Benchmark quality | //p' target/benchmark-tests.log > target/criterion/quality.txt
+          test -s target/criterion/quality.txt
+      - name: Stage site source
+        shell: bash
         run: |
-          git add -A
-          git commit -m "New benchmark results"
-          git push
+          mkdir -p site-source
+          cp README.md _config.yml site-source/
+          if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
+            mv target/criterion site-source/criterion
+          else
+            cp -R criterion site-source/
+          fi
+      - name: Build GitHub Pages site
+        uses: actions/jekyll-build-pages@v1
+        with:
+          source: ./site-source
+          destination: ./_site
+      - name: Verify packaged report
+        run: |
+          test -s _site/index.html
+          test -s _site/criterion/report/index.html
+          test -s _site/criterion/provenance.txt
+      - name: Upload GitHub Pages site
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v5
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

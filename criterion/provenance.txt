@@ -1,0 +1,4 @@
+Snapshot commit: 70752fe
+Snapshot committed: 2022-08-19
+Manifest at that commit: Linfa 0.5.0 series and an unpinned SmartCore dependency.
+The original run did not record the resolved crate versions or runner details.
