@@ -29,7 +29,7 @@
       <div class="section-heading">
         <div>
           <h2>Benchmark times</h2>
-          <p id="results-description">Median time per case, with 95% bootstrap confidence intervals.</p>
+          <p id="results-description">Box plots show the spread of timing samples for each library.</p>
         </div>
         <div class="section-links"><a href="timings.csv" download>Download CSV</a><a href="criterion/report/index.html">Criterion report</a></div>
       </div>
@@ -103,7 +103,7 @@
         </article>
         <article>
           <h3>Interpreting the results</h3>
-          <p>Intervals describe uncertainty in the run’s median times. Pooled ratios give each algorithm equal weight after combining its measured sizes. Prediction metrics use the same five folds within each medium task fixture. Adjusted Rand and PCA subspace overlap both reach 1 for full agreement.</p>
+          <p>Boxes show the middle 50% of observations with the median marked inside. Whiskers reach the furthest observations within 1.5 times the box width from either quartile. Dots show observations beyond the whiskers. The 95% confidence intervals in the expanded rows describe uncertainty in the median. Prediction metrics use the same five folds within each medium task fixture. Adjusted Rand and PCA subspace overlap both reach 1 for full agreement.</p>
         </article>
       </div>
       <details class="settings">

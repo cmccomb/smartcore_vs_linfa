@@ -31,6 +31,37 @@ LIBRARIES = {"Smart": "SmartCore", "Linfa": "Linfa"}
 SITE = Path(__file__).resolve().parents[1] / "site"
 
 
+def box_summary(values):
+    ordered = sorted(values)
+
+    def percentile(fraction):
+        index = (len(ordered) - 1) * fraction
+        lower, upper = math.floor(index), math.ceil(index)
+        return ordered[lower] + (ordered[upper] - ordered[lower]) * (index - lower)
+
+    q1, median, q3 = (percentile(fraction) for fraction in (0.25, 0.5, 0.75))
+    reach = 1.5 * (q3 - q1)
+    lower_fence, upper_fence = q1 - reach, q3 + reach
+    inside = [value for value in ordered if lower_fence <= value <= upper_fence]
+    return {
+        "lower": inside[0],
+        "q1": q1,
+        "median": median,
+        "q3": q3,
+        "upper": inside[-1],
+        "outliers": [value for value in ordered if value < lower_fence or value > upper_fence],
+    }
+
+
+def sample_times(sample, case):
+    iters, times = sample["iters"], sample["times"]
+    if len(times) < 10 or len(iters) != len(times):
+        raise ValueError(f"Expected matching iteration counts and at least 10 samples for {case}")
+    if not all(math.isfinite(value) and value > 0 for value in (*iters, *times)):
+        raise ValueError(f"Invalid sample data for {case}")
+    return [elapsed / count for elapsed, count in zip(times, iters)]
+
+
 def load_measurements(report):
     cases = {}
     for path in sorted(report.glob("*/*/new/benchmark.json")):
@@ -45,8 +76,12 @@ def load_measurements(report):
         values = [interval["lower_bound"], median["point_estimate"], interval["upper_bound"]]
         if not all(math.isfinite(value) and value > 0 for value in values) or values != sorted(values):
             raise ValueError(f"Invalid timing estimate for {metadata['full_id']}")
-        if not math.isclose(interval["confidence_level"], 0.95) or len(sample["times"]) < 10:
-            raise ValueError(f"Expected a 95% interval and at least 10 samples for {metadata['full_id']}")
+        if not math.isclose(interval["confidence_level"], 0.95):
+            raise ValueError(f"Expected a 95% interval for {metadata['full_id']}")
+        observations = sample_times(sample, metadata["full_id"])
+        box = box_summary(observations)
+        if not math.isclose(box["median"], values[1], rel_tol=1e-12):
+            raise ValueError(f"Sample median disagrees with Criterion for {metadata['full_id']}")
         report_path = path.parents[1] / "report/index.html"
         if not report_path.is_file():
             raise ValueError(f"Missing Criterion case report for {metadata['full_id']}")
@@ -57,7 +92,8 @@ def load_measurements(report):
             "lower_ns": values[0],
             "median_ns": values[1],
             "upper_ns": values[2],
-            "samples": len(sample["times"]),
+            "samples": len(observations),
+            "box": box,
             "url": "criterion/" + quote(report_path.relative_to(report).as_posix()),
         }
     for case, pair in cases.items():
@@ -109,9 +145,11 @@ def pool_measurements(measurements):
     for name, categories in groups:
         members = [algorithm for algorithm in algorithms if algorithm["category"] in categories]
         if members:
+            ratios = [algorithm["ratio"] for algorithm in members]
             pools.append({
                 "name": name,
-                "ratio": geometric_mean(algorithm["ratio"] for algorithm in members),
+                "ratio": geometric_mean(ratios),
+                "box": box_summary(ratios),
                 "algorithms": members,
                 "pairs": sum(len(algorithm["sizes"]) for algorithm in members),
             })

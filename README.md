@@ -1,6 +1,6 @@
 # SmartCore vs Linfa
 
-The [benchmark explorer](https://cmccomb.com/smartcore_vs_linfa/) compares fit time for classical machine learning in Rust. Filter by dataset size and task, inspect median times and confidence intervals, and download the measurements as CSV. The pooled view summarizes SmartCore/Linfa timing ratios overall, by supervised or unsupervised learning, and by task. Results include the [Criterion report](https://cmccomb.com/smartcore_vs_linfa/criterion/report/index.html), [model quality checks](https://cmccomb.com/smartcore_vs_linfa/criterion/quality.txt), and [run provenance](https://cmccomb.com/smartcore_vs_linfa/criterion/provenance.txt).
+The [benchmark explorer](https://cmccomb.com/smartcore_vs_linfa/) compares fit time for classical machine learning in Rust. Filter by dataset size and task, inspect timing distributions and median confidence intervals, and download the measurements as CSV. The pooled view summarizes SmartCore/Linfa timing ratios overall, by supervised or unsupervised learning, and by task. Timing boxes use Criterion’s per-sample time per iteration. Pooled boxes use one size-averaged ratio per algorithm. The diamond marks the group’s geometric mean. Results include the [Criterion report](https://cmccomb.com/smartcore_vs_linfa/criterion/report/index.html), [model quality checks](https://cmccomb.com/smartcore_vs_linfa/criterion/quality.txt), and [run provenance](https://cmccomb.com/smartcore_vs_linfa/criterion/provenance.txt).
 
 ## Algorithms
 
