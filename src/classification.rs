@@ -4,6 +4,7 @@ use linfa_logistic::LogisticRegression as LinfaLogisticRegression;
 use linfa_svm::Svm as LinfaSvm;
 use linfa_trees::{DecisionTree as LinfaDecisionTree, SplitQuality};
 use ndarray::{Array1, Array2, Ix1};
+use rand::seq::SliceRandom;
 use rand_distr::{Distribution, StandardNormal};
 use smartcore::{
     dataset::Dataset as SCDataset,
@@ -26,6 +27,15 @@ use super::{seeded_rng, TestSize, MODEL_SEED};
 use crate::array2_to_dense_matrix;
 
 const LOGISTIC_ALPHA: f64 = 1.0;
+const TREE_DEPTH: u16 = 6;
+const TREE_MIN_SPLIT: usize = 10;
+const TREE_MIN_LEAF: usize = 5;
+const SVC_C: f64 = 1.0;
+const SVC_TOLERANCE: f64 = 1e-3;
+
+fn smartcore_logistic_params() -> LogisticRegressionParameters<f64> {
+    LogisticRegressionParameters::default().with_alpha(LOGISTIC_ALPHA)
+}
 
 fn linfa_logistic_params() -> LinfaLogisticRegression<f64> {
     LinfaLogisticRegression::default()
@@ -37,28 +47,33 @@ fn linfa_logistic_params() -> LinfaLogisticRegression<f64> {
 fn smartcore_tree_params() -> DecisionTreeClassifierParameters {
     DecisionTreeClassifierParameters::default()
         .with_criterion(SplitCriterion::Gini)
-        .with_max_depth(100)
-        .with_min_samples_leaf(1)
-        .with_min_samples_split(2)
+        .with_max_depth(TREE_DEPTH)
+        .with_min_samples_leaf(TREE_MIN_LEAF)
+        .with_min_samples_split(TREE_MIN_SPLIT)
         .with_seed(MODEL_SEED)
 }
 
 fn linfa_tree_params() -> linfa_trees::DecisionTreeParams<f64, usize> {
     LinfaDecisionTree::params()
         .split_quality(SplitQuality::Gini)
-        .max_depth(Some(100))
-        .min_weight_split(2.0)
-        .min_weight_leaf(1.0)
+        .max_depth(Some(TREE_DEPTH as usize))
+        .min_weight_split(TREE_MIN_SPLIT as f32)
+        .min_weight_leaf(TREE_MIN_LEAF as f32)
 }
 
 fn smartcore_svc_params() -> SVCParameters<f64, u32, DenseMatrix<f64>, Vec<u32>> {
     SVCParameters::default()
         .with_kernel(Kernels::linear())
+        .with_c(SVC_C)
+        .with_tol(SVC_TOLERANCE)
         .with_seed(Some(MODEL_SEED))
 }
 
 fn linfa_svc_params() -> linfa_svm::SvmParams<f64, bool> {
-    LinfaSvm::params().linear_kernel().eps(1e-3)
+    LinfaSvm::params()
+        .linear_kernel()
+        .pos_neg_weights(SVC_C, SVC_C)
+        .eps(SVC_TOLERANCE)
 }
 
 /// Convert a `SmartCore` classification dataset into dense ndarray arrays.
@@ -98,15 +113,12 @@ static CLASSIFICATION_DATA_CACHE: LazyLock<ClassificationCache> = LazyLock::new(
 });
 
 fn build_classification_data(size: TestSize) -> ClassificationData {
-    let (num_samples, num_features) = match size {
-        TestSize::Small => (100, 10),
-        TestSize::Medium => (1000, 50),
-        TestSize::Large => (10000, 100),
-    };
+    let (num_samples, num_features) = size.shape();
 
     let mut rng = seeded_rng(size, "classification");
-    let labels = Array1::from_shape_fn(num_samples, |row| row % 2);
-    let records = Array2::from_shape_fn((num_samples, num_features), |(row, feature)| {
+    let mut labels: Vec<_> = (0..num_samples).map(|row| row % 2).collect();
+    labels.shuffle(&mut rng);
+    let mut records = Array2::from_shape_fn((num_samples, num_features), |(row, feature)| {
         let noise: f64 = StandardNormal.sample(&mut rng);
         if feature < 4 {
             let center = if labels[row] == 0 { -0.65 } else { 0.65 };
@@ -115,7 +127,12 @@ fn build_classification_data(size: TestSize) -> ClassificationData {
             noise
         }
     });
-    (records, labels)
+    // Correlated but noisy measurements of two informative features.
+    for mut row in records.outer_iter_mut() {
+        row[4] = 0.6 * row[0] + 0.8 * row[4];
+        row[5] = 0.6 * row[1] + 0.8 * row[5];
+    }
+    (records, Array1::from_vec(labels))
 }
 
 fn classification_cache(size: TestSize) -> &'static ClassificationData {
@@ -171,7 +188,7 @@ pub fn get_linfa_classification_data_as_bool(size: &TestSize) -> Dataset<f64, bo
 /// smartcore_logistic_regression(&x, &y);
 /// ```
 pub fn smartcore_logistic_regression(x: &DenseMatrix<f64>, y: &Vec<u32>) {
-    let params = LogisticRegressionParameters::default().with_alpha(LOGISTIC_ALPHA);
+    let params = smartcore_logistic_params();
     black_box(SCLogisticRegression::fit(x, y, params).unwrap());
 }
 
@@ -239,7 +256,12 @@ pub fn smartcore_gnb_classifier(x: &DenseMatrix<f64>, y: &Vec<u32>) {
 /// linfa_gnb_classifier(&get_linfa_classification_data(&TestSize::Small));
 /// ```
 pub fn linfa_gnb_classifier(dataset: &Dataset<f64, usize, Ix1>) {
-    black_box(LinfaGaussianNb::params().fit(dataset).unwrap());
+    black_box(
+        LinfaGaussianNb::params()
+            .var_smoothing(0.0)
+            .fit(dataset)
+            .unwrap(),
+    );
 }
 
 /// svm smartcore
@@ -275,81 +297,95 @@ mod tests {
 
     #[test]
     fn benchmark_quality_classification() {
-        let (train, holdout) =
-            get_linfa_classification_data(&TestSize::Medium).split_with_ratio(0.8);
-        let train_x = array2_to_dense_matrix(train.records()).unwrap();
-        let train_y = train.targets().mapv(|label| label as u32).to_vec();
-        let holdout_x = array2_to_dense_matrix(holdout.records()).unwrap();
-        let logistic = SCLogisticRegression::fit(
-            &train_x,
-            &train_y,
-            LogisticRegressionParameters::default().with_alpha(LOGISTIC_ALPHA),
-        )
-        .unwrap();
-        let tree =
-            DecisionTreeClassifier::fit(&train_x, &train_y, smartcore_tree_params()).unwrap();
-        let bayes = SCGaussianNB::fit(&train_x, &train_y, GaussianNBParameters::default()).unwrap();
-        let svc_params = smartcore_svc_params();
-        let svc = SCSVC::fit(&train_x, &train_y, &svc_params).unwrap();
-        let bool_train = Dataset::new(
-            train.records().clone(),
-            train.targets().mapv(|label| label == 1),
-        );
-        let classify = |name, smart: Vec<u32>, linfa: Array1<usize>| {
-            let n = holdout.nsamples();
-            assert_eq!(smart.len(), n);
-            assert_eq!(linfa.len(), n);
-            let correct_smart = smart
-                .iter()
-                .zip(holdout.targets())
-                .filter(|&(&prediction, &label)| prediction as usize == label)
-                .count();
-            let correct_linfa = linfa
-                .iter()
-                .zip(holdout.targets())
-                .filter(|(prediction, label)| prediction == label)
-                .count();
-            println!("Benchmark quality | {name} (medium holdout): SmartCore {correct_smart}/{n} correct, Linfa {correct_linfa}/{n} correct");
-            assert!(correct_smart * 100 >= n * 65, "{name} SmartCore");
-            assert!(correct_linfa * 100 >= n * 65, "{name} Linfa");
-        };
-        classify(
-            "Logistic Regression",
-            logistic.predict(&holdout_x).unwrap(),
-            linfa_logistic_params()
-                .fit(&train)
-                .unwrap()
-                .predict(holdout.records()),
-        );
-        classify(
-            "Decision Tree Classification",
-            tree.predict(&holdout_x).unwrap(),
-            linfa_tree_params()
-                .fit(&train)
-                .unwrap()
-                .predict(holdout.records()),
-        );
-        classify(
-            "Gaussian Naive Bayes",
-            bayes.predict(&holdout_x).unwrap(),
-            LinfaGaussianNb::params()
-                .fit(&train)
-                .unwrap()
-                .predict(holdout.records()),
-        );
-        classify(
-            "Support Vector Classification",
-            svc.predict(&holdout_x)
-                .unwrap()
-                .into_iter()
-                .map(|label| label as u32)
-                .collect(),
-            linfa_svc_params()
-                .fit(&bool_train)
-                .unwrap()
-                .predict(holdout.records())
-                .mapv(usize::from),
-        );
+        let dataset = get_linfa_classification_data(&TestSize::Medium);
+        let mut scores = std::collections::BTreeMap::<&str, [usize; 3]>::new();
+        for (train, holdout) in dataset.fold(5) {
+            let train_x = array2_to_dense_matrix(train.records()).unwrap();
+            let train_y = train.targets().mapv(|label| label as u32).to_vec();
+            let holdout_x = array2_to_dense_matrix(holdout.records()).unwrap();
+            let mut check = |name: &'static str, smart: Vec<u32>, linfa: Array1<usize>| {
+                assert_eq!(smart.len(), holdout.nsamples());
+                assert_eq!(linfa.len(), holdout.nsamples());
+                let [correct_smart, correct_linfa, agreement] = scores.entry(name).or_default();
+                for ((&smart, &linfa), &expected) in smart.iter().zip(&linfa).zip(holdout.targets())
+                {
+                    *correct_smart += usize::from(smart as usize == expected);
+                    *correct_linfa += usize::from(linfa == expected);
+                    *agreement += usize::from(smart as usize == linfa);
+                }
+            };
+            check(
+                "Logistic Regression",
+                SCLogisticRegression::fit(&train_x, &train_y, smartcore_logistic_params())
+                    .unwrap()
+                    .predict(&holdout_x)
+                    .unwrap(),
+                linfa_logistic_params()
+                    .fit(&train)
+                    .unwrap()
+                    .predict(holdout.records()),
+            );
+            check(
+                "Decision Tree Classification",
+                DecisionTreeClassifier::fit(&train_x, &train_y, smartcore_tree_params())
+                    .unwrap()
+                    .predict(&holdout_x)
+                    .unwrap(),
+                linfa_tree_params()
+                    .fit(&train)
+                    .unwrap()
+                    .predict(holdout.records()),
+            );
+            check(
+                "Gaussian Naive Bayes",
+                SCGaussianNB::fit(&train_x, &train_y, GaussianNBParameters::default())
+                    .unwrap()
+                    .predict(&holdout_x)
+                    .unwrap(),
+                LinfaGaussianNb::params()
+                    .var_smoothing(0.0)
+                    .fit(&train)
+                    .unwrap()
+                    .predict(holdout.records()),
+            );
+            let svc_params = smartcore_svc_params();
+            let svc = SCSVC::fit(&train_x, &train_y, &svc_params).unwrap();
+            let bool_train = Dataset::new(
+                train.records().clone(),
+                train.targets().mapv(|label| label == 1),
+            );
+            check(
+                "Support Vector Classification",
+                svc.predict(&holdout_x)
+                    .unwrap()
+                    .into_iter()
+                    .map(|label| label as u32)
+                    .collect(),
+                linfa_svc_params()
+                    .fit(&bool_train)
+                    .unwrap()
+                    .predict(holdout.records())
+                    .mapv(usize::from),
+            );
+        }
+
+        let n = dataset.nsamples();
+        for (name, [smart_correct, linfa_correct, agree]) in scores {
+            println!("Benchmark quality | {name} (five medium folds): SmartCore {smart_correct}/{n} correct, Linfa {linfa_correct}/{n} correct. Cross-library label agreement {agree}/{n}");
+            assert!(
+                smart_correct * 100 >= n * 70 && linfa_correct * 100 >= n * 70,
+                "{name} accuracy"
+            );
+            let minimum_agreement = if name == "Decision Tree Classification" {
+                85
+            } else {
+                95
+            };
+            assert!(
+                agree * 100 >= n * minimum_agreement,
+                "{name} label agreement {agree}/{n}"
+            );
+        }
     }
 
     #[test]

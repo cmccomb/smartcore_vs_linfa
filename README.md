@@ -41,9 +41,17 @@ RAYON_NUM_THREADS=1 cargo test --release --locked -- --show-output
 RAYON_NUM_THREADS=1 cargo bench --locked --bench my_benchmark -- --warm-up-time 1 --measurement-time 2 --sample-size 30
 ```
 
-The locked benchmark builds the Criterion report at `target/criterion/report/index.html`. For the large Gaussian Naive Bayes pair, the harness collects 10 samples per library. Timing excludes fixture generation, input conversion, and quality evaluation. Each fit consumes its output through `black_box`, and model destruction occurs in the timed loop.
+The locked benchmark builds the Criterion report at `target/criterion/report/index.html`. For the large Gaussian Naive Bayes pair, the harness collects 10 samples per library. Timing excludes fixture generation, input conversion, and quality evaluation. Each case consumes its output through `black_box`, and teardown occurs in the timed loop. DBSCAN measures producing labels on the shared input. SmartCore uses fit and predict, and Linfa uses transform.
 
-Binary classification uses overlapping Gaussian classes with four informative features. Regression uses up to eight informative features and Gaussian response noise with standard deviation 0.3. All supervised quality checks use a common 200-row holdout from the medium fixture. DBSCAN verifies the known blobs at each size. K-means compares within-cluster variance on the medium fixture, and PCA compares corresponding principal directions.
+Binary classification uses shuffled overlapping classes with four informative features and two correlated measurements. Regression uses up to eight informative features and Gaussian response noise with standard deviation 0.3. K-means has five generating blobs at each size. DBSCAN has known clusters and 5% uniform outliers. PCA uses three known correlated latent factors with independent feature noise.
+
+## Model parity
+
+Each library trains and predicts on the same five folds within each medium supervised dataset. The checks require at least 95% cross-library classification agreement, or 85% for decision trees. Regression checks use cross-library prediction RMSE thresholds of 0.000001 for ordinary least squares, 0.01 for Elastic Net, and 0.09 for SVR on a unit-variance signal.
+
+Clustering reports adjusted Rand agreement with the generating labels and between libraries at each size. A value of one means the partitions agree up to label renaming. DBSCAN checks both precision and recall for the known outliers. PCA compares the recovered subspaces against the generating directions and each other, with a minimum cross-library overlap of 0.99. This check is invariant to signs and rotations of the bases.
+
+Elastic Net fits the same centered design and objective. SmartCore uses alpha 0.075 and L1 ratio 2/3 for its squared-error convention, equivalent to Linfa's penalty 0.05 and L1 ratio 0.5. The libraries retain their native optimizers, and seeded k-means++ initialization and stopping criteria can yield different paths to the fitted models.
 
 ## Historical report
 

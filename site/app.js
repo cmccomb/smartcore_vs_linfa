@@ -72,7 +72,7 @@ function makeScale(rows) {
   };
 }
 
-function chartAxis(scale, format = time, nameLabel = "Algorithm", valueLabel = "Median fit time") {
+function chartAxis(scale, format = time, nameLabel = "Algorithm", valueLabel = "Median time") {
   const axis = element("div", "chart-grid axis");
   axis.setAttribute("aria-hidden", "true");
   const ticks = element("div", "ticks");
@@ -220,7 +220,7 @@ function drawChart() {
   const pooled = size === "Pooled";
   get("results-description").textContent = pooled ?
     "Geometric averages of paired median time ratios across measured sizes." :
-    "Median time per fit, with 95% bootstrap confidence intervals.";
+    "Median time per case, with 95% bootstrap confidence intervals.";
   get("timing-legend").hidden = pooled;
   get("scale-label").textContent = pooled ?
     "Log scale · SmartCore shorter below 1× · Linfa shorter above 1×" : "Log scale · shorter times to the left";

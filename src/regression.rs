@@ -3,7 +3,7 @@ use linfa_elasticnet::ElasticNet as LinfaElasticNet;
 use linfa_linear::LinearRegression as LinfaLinearRegression;
 use linfa_svm::{Svm as LinfaSvm, SvmParams};
 
-use ndarray::{Array1, Array2, Ix1};
+use ndarray::{Array1, Array2, Axis, Ix1};
 use smartcore::{
     dataset::Dataset as SCDataset,
     linalg::basic::matrix::DenseMatrix,
@@ -23,12 +23,18 @@ use crate::array2_to_dense_matrix;
 
 const SVR_C: f64 = 0.1;
 const SVR_LOSS_EPSILON: f64 = 0.1;
+const SVR_TOLERANCE: f64 = 1e-3;
 const ELASTIC_NET_PENALTY: f64 = 0.05;
+const ELASTIC_NET_L1_RATIO: f64 = 0.5;
 
 fn smartcore_elastic_net_params() -> ElasticNetParameters {
+    // SmartCore uses squared error and Linfa uses half-squared error.
+    // Match the objectives by doubling SmartCore's supplied L1 coefficient.
+    let l1 = 2.0 * ELASTIC_NET_PENALTY * ELASTIC_NET_L1_RATIO;
+    let l2 = ELASTIC_NET_PENALTY * (1.0 - ELASTIC_NET_L1_RATIO);
     ElasticNetParameters::default()
-        .with_alpha(ELASTIC_NET_PENALTY)
-        .with_l1_ratio(0.5)
+        .with_alpha(l1 + l2)
+        .with_l1_ratio(l1 / (l1 + l2))
         .with_max_iter(1000)
         .with_tol(1e-4)
         .with_normalize(false)
@@ -37,7 +43,7 @@ fn smartcore_elastic_net_params() -> ElasticNetParameters {
 fn linfa_elastic_net_params() -> linfa_elasticnet::ElasticNetParams<f64> {
     LinfaElasticNet::params()
         .penalty(ELASTIC_NET_PENALTY)
-        .l1_ratio(0.5)
+        .l1_ratio(ELASTIC_NET_L1_RATIO)
         .max_iterations(1000)
         .tolerance(1e-4)
 }
@@ -47,12 +53,13 @@ fn smartcore_svr_params() -> SVRParameters<f64> {
         .with_kernel(Kernels::linear())
         .with_c(SVR_C)
         .with_eps(SVR_LOSS_EPSILON)
+        .with_tol(SVR_TOLERANCE)
 }
 
 fn linfa_svr_params() -> SvmParams<f64, f64> {
     LinfaSvm::params()
         .linear_kernel()
-        .eps(1e-3)
+        .eps(SVR_TOLERANCE)
         .c_svr(SVR_C, Some(SVR_LOSS_EPSILON))
 }
 
@@ -86,11 +93,7 @@ static REGRESSION_DATA_CACHE: LazyLock<RegressionCache> = LazyLock::new(|| {
 });
 
 fn build_regression_data(size: TestSize) -> RegressionData {
-    let (num_samples, num_features) = match size {
-        TestSize::Small => (100, 10),
-        TestSize::Medium => (1000, 50),
-        TestSize::Large => (10000, 100),
-    };
+    let (num_samples, num_features) = size.shape();
 
     let dataset = make_regression(size, num_samples, num_features, 0.3);
     dataset_to_regression_array(&dataset)
@@ -124,6 +127,14 @@ pub fn get_smartcore_regression_data(size: &TestSize) -> (DenseMatrix<f64>, Vec<
 pub fn get_linfa_regression_data(size: &TestSize) -> Dataset<f64, f64, Ix1> {
     let (x, y) = xy_regression(size);
     Dataset::new(x, y)
+}
+
+/// Prepare centered regression features for the common Elastic Net objective.
+#[must_use]
+pub fn elastic_net_dataset(size: &TestSize) -> Dataset<f64, f64, Ix1> {
+    let (records, targets) = xy_regression(size);
+    let means = records.mean_axis(Axis(0)).unwrap();
+    Dataset::new(records - &means, targets)
 }
 
 /// Smartcore linear regression
@@ -213,60 +224,76 @@ mod tests {
 
     #[test]
     fn benchmark_quality_regression() {
-        let (train, holdout) = get_linfa_regression_data(&TestSize::Medium).split_with_ratio(0.8);
-        let train_x = array2_to_dense_matrix(train.records()).unwrap();
-        let train_y = train.targets().to_vec();
-        let holdout_x = array2_to_dense_matrix(holdout.records()).unwrap();
-        let rmse = |predictions: &[f64]| {
-            assert_eq!(predictions.len(), holdout.nsamples());
-            (predictions
-                .iter()
-                .zip(holdout.targets())
-                .map(|(prediction, target)| (prediction - target).powi(2))
-                .sum::<f64>()
-                / holdout.nsamples() as f64)
-                .sqrt()
-        };
-        let check = |name, smart: Vec<f64>, linfa: Array1<f64>| {
-            let smart_rmse = rmse(&smart);
-            let linfa_rmse = rmse(linfa.as_slice().unwrap());
-            println!("Benchmark quality | {name} (medium holdout): SmartCore RMSE {smart_rmse:.4}, Linfa RMSE {linfa_rmse:.4}");
-            assert!(smart_rmse < 0.45, "{name} SmartCore {smart_rmse}");
-            assert!(linfa_rmse < 0.45, "{name} Linfa {linfa_rmse}");
-        };
-        check(
-            "Linear Regression",
-            SCLinearRegression::fit(&train_x, &train_y, LinearRegressionParameters::default())
-                .unwrap()
-                .predict(&holdout_x)
-                .unwrap(),
-            LinfaLinearRegression::new()
-                .fit(&train)
-                .unwrap()
-                .predict(holdout.records()),
-        );
-        check(
-            "Elastic Net",
-            SCElasticNet::fit(&train_x, &train_y, smartcore_elastic_net_params())
-                .unwrap()
-                .predict(&holdout_x)
-                .unwrap(),
-            linfa_elastic_net_params()
-                .fit(&train)
-                .unwrap()
-                .predict(holdout.records()),
-        );
-        let params = smartcore_svr_params();
-        check(
-            "Support Vector Regression",
-            SCSVR::fit(&train_x, &train_y, &params)
-                .unwrap()
-                .predict(&holdout_x)
-                .unwrap(),
-            linfa_svr_params()
-                .fit(&train)
-                .unwrap()
-                .predict(holdout.records()),
-        );
+        let dataset = get_linfa_regression_data(&TestSize::Medium);
+        let mut errors = std::collections::BTreeMap::<&str, [f64; 3]>::new();
+        for (train, holdout) in dataset.fold(5) {
+            let train_x = array2_to_dense_matrix(train.records()).unwrap();
+            let train_y = train.targets().to_vec();
+            let holdout_x = array2_to_dense_matrix(holdout.records()).unwrap();
+            let means = train.records().mean_axis(Axis(0)).unwrap();
+            let centered_train = Dataset::new(train.records() - &means, train.targets().clone());
+            let centered_holdout = holdout.records() - &means;
+            let centered_train_x = array2_to_dense_matrix(centered_train.records()).unwrap();
+            let centered_holdout_x = array2_to_dense_matrix(&centered_holdout).unwrap();
+            let mut check = |name: &'static str, smart: Vec<f64>, linfa: Array1<f64>| {
+                assert_eq!(smart.len(), holdout.nsamples());
+                assert_eq!(linfa.len(), holdout.nsamples());
+                let [smart_error, linfa_error, prediction_gap] = errors.entry(name).or_default();
+                for ((smart, linfa), expected) in
+                    smart.into_iter().zip(&linfa).zip(holdout.targets())
+                {
+                    *smart_error += (smart - expected).powi(2);
+                    *linfa_error += (linfa - expected).powi(2);
+                    *prediction_gap += (smart - linfa).powi(2);
+                }
+            };
+            check(
+                "Linear Regression",
+                SCLinearRegression::fit(&train_x, &train_y, LinearRegressionParameters::default())
+                    .unwrap()
+                    .predict(&holdout_x)
+                    .unwrap(),
+                LinfaLinearRegression::new()
+                    .fit(&train)
+                    .unwrap()
+                    .predict(holdout.records()),
+            );
+            check(
+                "Elastic Net",
+                SCElasticNet::fit(&centered_train_x, &train_y, smartcore_elastic_net_params())
+                    .unwrap()
+                    .predict(&centered_holdout_x)
+                    .unwrap(),
+                linfa_elastic_net_params()
+                    .fit(&centered_train)
+                    .unwrap()
+                    .predict(&centered_holdout),
+            );
+            let params = smartcore_svr_params();
+            check(
+                "Support Vector Regression",
+                SCSVR::fit(&train_x, &train_y, &params)
+                    .unwrap()
+                    .predict(&holdout_x)
+                    .unwrap(),
+                linfa_svr_params()
+                    .fit(&train)
+                    .unwrap()
+                    .predict(holdout.records()),
+            );
+        }
+
+        let n = dataset.nsamples() as f64;
+        for (name, sums) in errors {
+            let [smart, linfa, gap] = sums.map(|sum| (sum / n).sqrt());
+            println!("Benchmark quality | {name} (five medium folds): SmartCore RMSE {smart:.4}, Linfa RMSE {linfa:.4}. Cross-library prediction RMSE {gap:.4}");
+            assert!(smart < 0.45 && linfa < 0.45, "{name} RMSE {smart}, {linfa}");
+            let maximum_gap = match name {
+                "Linear Regression" => 1e-6,
+                "Elastic Net" => 0.01,
+                _ => 0.09,
+            };
+            assert!(gap < maximum_gap, "{name} prediction RMSE {gap}");
+        }
     }
 }

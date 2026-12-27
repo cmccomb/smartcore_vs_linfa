@@ -3,6 +3,8 @@ use linfa_clustering::{Dbscan as LinfaDbscan, KMeans as LinfaKMeans};
 use ndarray::{Array1, Array2, Ix1};
 use rand::distributions::Uniform;
 use rand::rngs::StdRng;
+use rand::seq::SliceRandom;
+use rand::{Rng, SeedableRng};
 use rand_distr::{Distribution, Normal};
 use smartcore::{
     cluster::{
@@ -36,7 +38,8 @@ fn fit_smartcore_kmeans(x: &DenseMatrix<f64>) -> SmartcoreKmeans {
 
 fn dbscan_radius(num_features: usize) -> f64 {
     // Two independent points in the same unit-variance blob have this RMS distance.
-    (2.0 * num_features as f64).sqrt()
+    // Allow a margin for the thinly sampled edges of the small blobs.
+    1.2 * (2.0 * num_features as f64).sqrt()
 }
 
 fn fit_linfa_dbscan(dataset: &Array2<f64>) -> Array1<Option<usize>> {
@@ -46,11 +49,11 @@ fn fit_linfa_dbscan(dataset: &Array2<f64>) -> Array1<Option<usize>> {
         .expect("valid Linfa DBSCAN parameters")
 }
 
-fn fit_smartcore_dbscan(x: &DenseMatrix<f64>) -> SmartcoreDbscan {
+fn smartcore_dbscan_labels(x: &DenseMatrix<f64>) -> Vec<i32> {
     let params = DBSCANParameters::default()
         .with_min_samples(DBSCAN_MIN_POINTS)
         .with_eps(dbscan_radius(x.shape().1));
-    SmartcoreDbscan::fit(x, params).unwrap()
+    SmartcoreDbscan::fit(x, params).unwrap().predict(x).unwrap()
 }
 
 /// Convert a `SmartCore` unsupervised dataset into a dense ndarray matrix.
@@ -78,57 +81,51 @@ static UNSUPERVISED_DATA_CACHE: LazyLock<UnsupervisedCache> = LazyLock::new(|| {
     ])
 });
 
-#[allow(clippy::cast_precision_loss)]
 fn make_seeded_blobs(
-    rng: &mut StdRng,
-    num_samples: usize,
-    num_features: usize,
+    size: TestSize,
+    scenario: &str,
     num_centers: usize,
-) -> SCDataset<f32, f32> {
-    let center_box = Uniform::from(-10.0..10.0);
-    let cluster_std = 1.0;
-    let mut centers: Vec<Vec<Normal<f32>>> = Vec::with_capacity(num_centers);
-
-    for _ in 0..num_centers {
-        centers.push(
-            (0..num_features)
-                .map(|_| Normal::new(center_box.sample(rng), cluster_std).unwrap())
-                .collect(),
-        );
-    }
-
-    let mut y: Vec<f32> = Vec::with_capacity(num_samples);
-    let mut x: Vec<f32> = Vec::with_capacity(num_samples * num_features);
-
-    for sample_index in 0..num_samples {
-        let label = sample_index % num_centers;
-        y.push(label as f32);
-        for feature_index in 0..num_features {
-            x.push(centers[label][feature_index].sample(rng));
+    noise_rows: usize,
+) -> (Array2<f64>, Vec<usize>) {
+    let (rows, features) = size.shape();
+    let mut rng = seeded_rng(size, scenario);
+    let centers = Array2::from_shape_fn((num_centers, features), |_| {
+        Normal::new(rng.gen_range(-10.0..10.0), 1.0).unwrap()
+    });
+    let background = Uniform::from(-16.0..16.0);
+    let mut labels: Vec<_> = (0..rows - noise_rows)
+        .map(|row| row % num_centers + 1)
+        .collect();
+    labels.resize(rows, 0);
+    labels.shuffle(&mut rng);
+    let records = Array2::from_shape_fn((rows, features), |(row, feature)| {
+        let label = labels[row];
+        if label == 0 {
+            background.sample(&mut rng)
+        } else {
+            centers[(label - 1, feature)].sample(&mut rng)
         }
-    }
-
-    SCDataset {
-        data: x,
-        target: y,
-        num_samples,
-        num_features,
-        feature_names: (0..num_features).map(|n| n.to_string()).collect(),
-        target_names: vec!["label".to_string()],
-        description: "Isotropic Gaussian blobs".to_string(),
-    }
+    });
+    (records, labels)
 }
 
 fn build_unsupervised_data(size: TestSize) -> Array2<f64> {
-    let (num_samples, num_features, num_centers) = match size {
-        TestSize::Small => (100, 10, 5),
-        TestSize::Medium => (1000, 50, 10),
-        TestSize::Large => (10000, 100, 20),
-    };
+    make_seeded_blobs(size, "clustering", KMEANS_CLUSTERS, 0).0
+}
 
-    let mut rng = seeded_rng(size, "clustering");
-    let dataset = make_seeded_blobs(&mut rng, num_samples, num_features, num_centers);
-    dataset_to_unsupervised_array(&dataset)
+fn density_fixture(size: TestSize) -> (Array2<f64>, Vec<usize>) {
+    let centers = match size {
+        TestSize::Small => 5,
+        TestSize::Medium => 10,
+        TestSize::Large => 20,
+    };
+    make_seeded_blobs(size, "density", centers, size.shape().0 / 20)
+}
+
+/// Generate DBSCAN inputs with unit-variance clusters and 5% uniform background points.
+#[must_use]
+pub fn dbscan_records(size: TestSize) -> Array2<f64> {
+    density_fixture(size).0
 }
 
 fn unsupervised_cache(size: TestSize) -> &'static Array2<f64> {
@@ -169,7 +166,7 @@ pub fn get_linfa_unsupervised_data(size: &TestSize) -> Dataset<f64, (), Ix1> {
 /// ```
 pub fn linfa_kmeans(dataset: &Dataset<f64, (), Ix1>) {
     black_box(
-        LinfaKMeans::params(KMEANS_CLUSTERS)
+        LinfaKMeans::params_with_rng(KMEANS_CLUSTERS, StdRng::seed_from_u64(MODEL_SEED))
             .max_n_iterations(KMEANS_ITERATIONS as u64)
             .n_runs(1)
             .fit(dataset)
@@ -203,7 +200,7 @@ pub fn linfa_dbscan(dataset: &Array2<f64>) {
     black_box(fit_linfa_dbscan(dataset));
 }
 
-/// Run smartcore dbscan
+/// Run SmartCore DBSCAN and assign cluster labels to the input records.
 ///
 /// # Panics
 ///
@@ -213,93 +210,104 @@ pub fn linfa_dbscan(dataset: &Array2<f64>) {
 /// smartcore_dbscan(&get_smartcore_unsupervised_data(&TestSize::Small));
 /// ```
 pub fn smartcore_dbscan(x: &DenseMatrix<f64>) {
-    black_box(fit_smartcore_dbscan(x));
+    black_box(smartcore_dbscan_labels(x));
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
     use super::*;
+
+    fn adjusted_rand(left: &[usize], right: &[usize]) -> f64 {
+        assert_eq!(left.len(), right.len());
+        let mut intersection = HashMap::new();
+        let mut left_counts = HashMap::new();
+        let mut right_counts = HashMap::new();
+        for (&a, &b) in left.iter().zip(right) {
+            *intersection.entry((a, b)).or_insert(0) += 1;
+            *left_counts.entry(a).or_insert(0) += 1;
+            *right_counts.entry(b).or_insert(0) += 1;
+        }
+        let pairs = |count: usize| (count as f64) * (count.saturating_sub(1) as f64) / 2.0;
+        let both: f64 = intersection.into_values().map(pairs).sum();
+        let left_pairs: f64 = left_counts.into_values().map(pairs).sum();
+        let right_pairs: f64 = right_counts.into_values().map(pairs).sum();
+        let expected = left_pairs * right_pairs / pairs(left.len());
+        let max = (left_pairs + right_pairs) / 2.0;
+        if max == expected {
+            1.0
+        } else {
+            (both - expected) / (max - expected)
+        }
+    }
 
     #[test]
     fn benchmark_quality_kmeans() {
-        let dataset = get_linfa_unsupervised_data(&TestSize::Medium);
-        let records = dataset.records();
-        let dense = array2_to_dense_matrix(records).unwrap();
-        let smart = fit_smartcore_kmeans(&dense).predict(&dense).unwrap();
-        let linfa = LinfaKMeans::params(KMEANS_CLUSTERS)
-            .max_n_iterations(KMEANS_ITERATIONS as u64)
-            .n_runs(1)
-            .fit(&dataset)
-            .unwrap()
-            .predict(records);
-        let total = records.var_axis(ndarray::Axis(0), 0.0).sum();
-        let dispersion = |labels: Vec<usize>| {
-            let mut counts = [0; KMEANS_CLUSTERS];
-            let mut centers = Array2::<f64>::zeros((KMEANS_CLUSTERS, records.ncols()));
-            for (row, &label) in records.outer_iter().zip(&labels) {
-                counts[label] += 1;
-                centers.row_mut(label).scaled_add(1.0, &row);
-            }
-            for (mut center, count) in centers.outer_iter_mut().zip(counts) {
-                assert!(count > 0);
-                center /= count as f64;
-            }
-            records
-                .outer_iter()
-                .zip(labels)
-                .map(|(row, label)| {
-                    (&row - &centers.row(label))
-                        .mapv(|value| value * value)
-                        .sum()
-                })
-                .sum::<f64>()
-                / records.nrows() as f64
-        };
-        let smart_fraction =
-            dispersion(smart.into_iter().map(|label| label as usize).collect()) / total;
-        let linfa_fraction = dispersion(linfa.to_vec()) / total;
-        println!("Benchmark quality | K-Means Clustering (medium fixture): Within-cluster variance share {:.1}% for SmartCore and {:.1}% for Linfa", smart_fraction * 100.0, linfa_fraction * 100.0);
-        assert!(smart_fraction < 0.75 && linfa_fraction < 0.75);
+        for size in [TestSize::Small, TestSize::Medium, TestSize::Large] {
+            let (records, truth) = make_seeded_blobs(size, "clustering", KMEANS_CLUSTERS, 0);
+            let dense = array2_to_dense_matrix(&records).unwrap();
+            let smart: Vec<_> = fit_smartcore_kmeans(&dense)
+                .predict(&dense)
+                .unwrap()
+                .into_iter()
+                .map(|label| label as usize)
+                .collect();
+            let dataset = Dataset::from(records);
+            let linfa =
+                LinfaKMeans::params_with_rng(KMEANS_CLUSTERS, StdRng::seed_from_u64(MODEL_SEED))
+                    .max_n_iterations(KMEANS_ITERATIONS as u64)
+                    .n_runs(1)
+                    .fit(&dataset)
+                    .unwrap()
+                    .predict(dataset.records())
+                    .to_vec();
+            let smart_truth = adjusted_rand(&truth, &smart);
+            let linfa_truth = adjusted_rand(&truth, &linfa);
+            let parity = adjusted_rand(&smart, &linfa);
+            println!("Benchmark quality | K-Means Clustering ({size}): Adjusted Rand versus known clusters {smart_truth:.3} for SmartCore and {linfa_truth:.3} for Linfa. Cross-library agreement {parity:.3}");
+            assert!(
+                smart_truth >= 0.85 && linfa_truth >= 0.85 && parity >= 0.85,
+                "{size}: {smart_truth}, {linfa_truth}, {parity}"
+            );
+        }
     }
 
     #[test]
     fn benchmark_quality_dbscan() {
-        for (size, expected_blobs) in [
-            (TestSize::Small, 5),
-            (TestSize::Medium, 10),
-            (TestSize::Large, 20),
-        ] {
-            let records = x_unsupervised(&size);
+        for size in [TestSize::Small, TestSize::Medium, TestSize::Large] {
+            let (records, truth) = density_fixture(size);
+            let expected_noise = truth.iter().filter(|&&label| label == 0).count();
             let dense = array2_to_dense_matrix(&records).unwrap();
-            let smart = fit_smartcore_dbscan(&dense).predict(&dense).unwrap();
-            let linfa = fit_linfa_dbscan(&records);
-            let linfa_labels: Vec<_> = linfa
-                .iter()
-                .map(|label| label.map_or(0, |id| id as i32 + 1))
+            let smart: Vec<_> = smartcore_dbscan_labels(&dense)
+                .into_iter()
+                .map(|label| label as usize)
                 .collect();
-
-            for (library, labels) in [("SmartCore", smart), ("Linfa", linfa_labels)] {
-                let noise = labels.iter().filter(|&&label| label == 0).count();
-                let clusters = labels
+            let linfa: Vec<_> = fit_linfa_dbscan(&records)
+                .iter()
+                .map(|label| label.map_or(0, |id| id + 1))
+                .collect();
+            let parity = adjusted_rand(&smart, &linfa);
+            let score = |library, labels: &[usize]| {
+                let predicted_noise = labels.iter().filter(|&&label| label == 0).count();
+                let true_noise = labels
                     .iter()
-                    .copied()
-                    .filter(|&label| label != 0)
-                    .collect::<HashSet<_>>()
-                    .len();
-                assert_eq!(noise, 0, "{library} {size}");
-                assert_eq!(clusters, expected_blobs, "{library} {size}");
-                // Dataset generation assigns rows to blobs in round-robin order.
-                for (row, &label) in labels.iter().enumerate() {
-                    assert_eq!(
-                        label,
-                        labels[row % expected_blobs],
-                        "{library} {size} row {row}"
-                    );
-                }
-            }
-            println!("Benchmark quality | DBSCAN ({size}): Both libraries recovered {expected_blobs} clusters across {} points, with no noise labels", records.nrows());
+                    .zip(&truth)
+                    .filter(|&(&label, &known)| label == 0 && known == 0)
+                    .count();
+                let recovery = adjusted_rand(&truth, labels);
+                assert!(
+                    recovery >= 0.95,
+                    "{library} {size} adjusted Rand {recovery}"
+                );
+                assert!(
+                    true_noise * 10 >= expected_noise * 9 && true_noise * 10 >= predicted_noise * 9,
+                    "{library} {size} noise detection"
+                );
+                (recovery, true_noise, predicted_noise - true_noise)
+            };
+            let (smart_recovery, smart_outliers, smart_false) = score("SmartCore", &smart);
+            let (linfa_recovery, linfa_outliers, linfa_false) = score("Linfa", &linfa);
+            assert!(parity >= 0.95, "{size} DBSCAN parity {parity}");
+            println!("Benchmark quality | DBSCAN ({size}): Adjusted Rand versus known clusters {smart_recovery:.3} for SmartCore and {linfa_recovery:.3} for Linfa, with cross-library agreement {parity:.3}. Outliers recovered {smart_outliers}/{expected_noise} and {linfa_outliers}/{expected_noise}, with {smart_false} and {linfa_false} false positives");
         }
     }
 

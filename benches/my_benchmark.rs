@@ -3,7 +3,9 @@ use criterion::{
     Criterion, PlotConfiguration,
 };
 use linfa::Dataset;
-use smartcore_vs_linfa::{array2_to_dense_matrix, x_unsupervised, TestSize};
+use smartcore_vs_linfa::{
+    array2_to_dense_matrix, dbscan_records, elastic_net_dataset, pca_records, TestSize,
+};
 use std::hint::black_box;
 
 fn benchmark_pair(
@@ -47,20 +49,21 @@ fn elasticnet_regression_benchmark(c: &mut Criterion) {
     let mut bm = c.benchmark_group("Elastic Net");
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
     for test_size in &[TestSize::Small, TestSize::Medium, TestSize::Large] {
+        let dataset = elastic_net_dataset(test_size);
+        let dense = array2_to_dense_matrix(dataset.records()).expect("valid Elastic Net matrix");
+        let targets = dataset.targets().to_vec();
         benchmark_pair(
             &mut bm,
             *test_size,
             |b| {
-                let (x, y) = smartcore_vs_linfa::get_smartcore_regression_data(test_size);
                 b.iter(|| {
                     smartcore_vs_linfa::smartcore_elasticnet_regression(
-                        black_box(&x),
-                        black_box(&y),
+                        black_box(&dense),
+                        black_box(&targets),
                     );
                 });
             },
             |b| {
-                let dataset = smartcore_vs_linfa::get_linfa_regression_data(test_size);
                 b.iter(|| smartcore_vs_linfa::linfa_elasticnet_regression(black_box(&dataset)));
             },
         );
@@ -202,16 +205,16 @@ fn dbscan_clustering_benchmark(c: &mut Criterion) {
     let mut bm = c.benchmark_group("DBSCAN Clustering");
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
     for test_size in &[TestSize::Small, TestSize::Medium, TestSize::Large] {
+        let records = dbscan_records(*test_size);
+        let dense = array2_to_dense_matrix(&records).expect("valid DBSCAN matrix");
         benchmark_pair(
             &mut bm,
             *test_size,
             |b| {
-                let x = smartcore_vs_linfa::get_smartcore_unsupervised_data(test_size);
-                b.iter(|| smartcore_vs_linfa::smartcore_dbscan(black_box(&x)));
+                b.iter(|| smartcore_vs_linfa::smartcore_dbscan(black_box(&dense)));
             },
             |b| {
-                let dataset = smartcore_vs_linfa::x_unsupervised(test_size);
-                b.iter(|| smartcore_vs_linfa::linfa_dbscan(black_box(&dataset)));
+                b.iter(|| smartcore_vs_linfa::linfa_dbscan(black_box(&records)));
             },
         );
     }
@@ -221,12 +224,7 @@ fn pca_benchmark(c: &mut Criterion) {
     let mut bm = c.benchmark_group("PCA");
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
     for test_size in &[TestSize::Small, TestSize::Medium, TestSize::Large] {
-        let mut records = x_unsupervised(test_size);
-        // After centering, the Gram matrix is the sample covariance. The
-        // uniform scale preserves principal directions and keeps Linfa's
-        // iterative eigensolver from operating on the larger Gram matrix.
-        let scale = ((records.nrows() - 1) as f64).sqrt();
-        records /= scale;
+        let records = pca_records(*test_size);
         let x = array2_to_dense_matrix(&records).expect("valid PCA matrix");
         let dataset = Dataset::from(records);
 
