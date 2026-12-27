@@ -1,6 +1,6 @@
 use linfa::prelude::*;
 use linfa_clustering::{Dbscan as LinfaDbscan, KMeans as LinfaKMeans};
-use ndarray::{Array2, Ix1};
+use ndarray::{Array1, Array2, Ix1};
 use rand::distributions::Uniform;
 use rand::rngs::StdRng;
 use rand_distr::{Distribution, Normal};
@@ -10,13 +10,35 @@ use smartcore::{
         kmeans::{KMeans as SCKMeans, KMeansParameters},
     },
     dataset::Dataset as SCDataset,
-    linalg::basic::matrix::DenseMatrix,
+    linalg::basic::{arrays::Array, matrix::DenseMatrix},
     metrics::distance::euclidian::Euclidian,
 };
 use std::{collections::HashMap, sync::LazyLock};
 
 use super::{seeded_rng, TestSize};
 use crate::array2_to_dense_matrix;
+
+const DBSCAN_MIN_POINTS: usize = 5;
+type SmartcoreDbscan = SCDBSCAN<f64, i32, DenseMatrix<f64>, Vec<i32>, Euclidian<f64>>;
+
+fn dbscan_radius(num_features: usize) -> f64 {
+    // Two independent points in the same unit-variance blob have this RMS distance.
+    (2.0 * num_features as f64).sqrt()
+}
+
+fn fit_linfa_dbscan(dataset: &Array2<f64>) -> Array1<Option<usize>> {
+    LinfaDbscan::params(DBSCAN_MIN_POINTS)
+        .tolerance(dbscan_radius(dataset.ncols()))
+        .transform(dataset)
+        .expect("valid Linfa DBSCAN parameters")
+}
+
+fn fit_smartcore_dbscan(x: &DenseMatrix<f64>) -> SmartcoreDbscan {
+    let params = DBSCANParameters::default()
+        .with_min_samples(DBSCAN_MIN_POINTS)
+        .with_eps(dbscan_radius(x.shape().1));
+    SmartcoreDbscan::fit(x, params).unwrap()
+}
 
 /// Convert a `SmartCore` unsupervised dataset into a dense ndarray matrix.
 ///
@@ -164,9 +186,7 @@ pub fn smartcore_kmeans(x: &DenseMatrix<f64>) {
 /// linfa_dbscan(&x_unsupervised(&TestSize::Small));
 /// ```
 pub fn linfa_dbscan(dataset: &Array2<f64>) {
-    LinfaDbscan::params(5)
-        .transform(dataset)
-        .expect("valid Linfa DBSCAN parameters");
+    fit_linfa_dbscan(dataset);
 }
 
 /// Run smartcore dbscan
@@ -179,15 +199,53 @@ pub fn linfa_dbscan(dataset: &Array2<f64>) {
 /// smartcore_dbscan(&get_smartcore_unsupervised_data(&TestSize::Small));
 /// ```
 pub fn smartcore_dbscan(x: &DenseMatrix<f64>) {
-    let params = DBSCANParameters::default()
-        .with_min_samples(5)
-        .with_eps(1e-4);
-    SCDBSCAN::<f64, i32, DenseMatrix<f64>, Vec<i32>, Euclidian<f64>>::fit(x, params).unwrap();
+    fit_smartcore_dbscan(x);
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
+
+    #[test]
+    fn benchmark_quality_dbscan() {
+        for (size, expected_blobs) in [
+            (TestSize::Small, 5),
+            (TestSize::Medium, 10),
+            (TestSize::Large, 20),
+        ] {
+            let records = x_unsupervised(&size);
+            let dense = array2_to_dense_matrix(&records).unwrap();
+            let smart = fit_smartcore_dbscan(&dense).predict(&dense).unwrap();
+            let linfa = fit_linfa_dbscan(&records);
+            let linfa_labels: Vec<_> = linfa
+                .iter()
+                .map(|label| label.map_or(0, |id| id as i32 + 1))
+                .collect();
+
+            for (library, labels) in [("SmartCore", smart), ("Linfa", linfa_labels)] {
+                let noise = labels.iter().filter(|&&label| label == 0).count();
+                let clusters = labels
+                    .iter()
+                    .copied()
+                    .filter(|&label| label != 0)
+                    .collect::<HashSet<_>>()
+                    .len();
+                println!("Benchmark quality | DBSCAN ({size}): {library} {clusters} clusters, {noise}/{} noise points", labels.len());
+                assert_eq!(noise, 0, "{library} {size}");
+                assert_eq!(clusters, expected_blobs, "{library} {size}");
+                // Dataset generation assigns rows to blobs in round-robin order.
+                for (row, &label) in labels.iter().enumerate() {
+                    assert_eq!(
+                        label,
+                        labels[row % expected_blobs],
+                        "{library} {size} row {row}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn unsupervised_data_is_deterministic() {

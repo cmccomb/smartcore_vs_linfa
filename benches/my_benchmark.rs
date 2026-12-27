@@ -99,6 +99,10 @@ fn gnb_benchmark(c: &mut Criterion) {
     let mut bm = c.benchmark_group("Gaussian Naive Bayes");
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
     for test_size in &[TestSize::Small, TestSize::Medium, TestSize::Large] {
+        if *test_size == TestSize::Large {
+            // A single large SmartCore fit can take tens of seconds.
+            bm.sample_size(10);
+        }
         bm.bench_function(format!("{test_size}/Smart"), |b| {
             let (x, y) = smartcore_vs_linfa::get_smartcore_classification_data(test_size);
             b.iter(|| smartcore_vs_linfa::smartcore_gnb_classifier(black_box(&x), black_box(&y)));

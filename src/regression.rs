@@ -1,7 +1,7 @@
 use linfa::prelude::*;
 use linfa_elasticnet::ElasticNet as LinfaElasticNet;
 use linfa_linear::LinearRegression as LinfaLinearRegression;
-use linfa_svm::Svm as LinfaSvm;
+use linfa_svm::{Svm as LinfaSvm, SvmParams};
 
 use ndarray::{Array1, Array2, Ix1};
 use smartcore::{
@@ -20,6 +20,22 @@ use std::{collections::HashMap, sync::LazyLock};
 
 use super::{make_regression, TestSize};
 use crate::array2_to_dense_matrix;
+
+const SVR_C: f64 = 1.0;
+const SVR_LOSS_EPSILON: f64 = 0.1;
+
+fn smartcore_svr_params() -> SVRParameters<f64> {
+    SVRParameters::default()
+        .with_kernel(Kernels::linear())
+        .with_c(SVR_C)
+        .with_eps(SVR_LOSS_EPSILON)
+}
+
+fn linfa_svr_params() -> SvmParams<f64, f64> {
+    LinfaSvm::params()
+        .linear_kernel()
+        .c_svr(SVR_C, Some(SVR_LOSS_EPSILON))
+}
 
 /// Convert a `SmartCore` regression dataset into dense ndarray arrays.
 ///
@@ -171,8 +187,7 @@ pub fn linfa_elasticnet_regression(dataset: &Dataset<f64, f64, Ix1>) {
 /// smartcore_svm_regression(&x, &y);
 /// ```
 pub fn smartcore_svm_regression(x: &DenseMatrix<f64>, y: &Vec<f64>) {
-    let params = SVRParameters::default().with_kernel(Kernels::linear());
-    SCSVR::fit(x, y, &params).unwrap();
+    SCSVR::fit(x, y, &smartcore_svr_params()).unwrap();
 }
 
 /// svm linfa
@@ -185,5 +200,39 @@ pub fn smartcore_svm_regression(x: &DenseMatrix<f64>, y: &Vec<f64>) {
 /// linfa_svm_regression(&get_linfa_regression_data(&TestSize::Small));
 /// ```
 pub fn linfa_svm_regression(dataset: &Dataset<f64, f64, Ix1>) {
-    LinfaSvm::<_, f64>::params().fit(dataset).unwrap();
+    linfa_svr_params().fit(dataset).unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn benchmark_quality_support_vector_regression() {
+        let (train, holdout) = get_linfa_regression_data(&TestSize::Medium).split_with_ratio(0.8);
+        let train_x = array2_to_dense_matrix(train.records()).unwrap();
+        let train_y = train.targets().to_vec();
+        let holdout_x = array2_to_dense_matrix(holdout.records()).unwrap();
+        let params = smartcore_svr_params();
+        let smart = SCSVR::fit(&train_x, &train_y, &params).unwrap();
+        let linfa = linfa_svr_params().fit(&train).unwrap();
+
+        let smart_predictions = smart.predict(&holdout_x).unwrap();
+        let linfa_predictions = linfa.predict(holdout.records());
+        let rmse = |predictions: &[f64]| {
+            assert_eq!(predictions.len(), holdout.nsamples());
+            (predictions
+                .iter()
+                .zip(holdout.targets())
+                .map(|(prediction, target)| (prediction - target).powi(2))
+                .sum::<f64>()
+                / holdout.nsamples() as f64)
+                .sqrt()
+        };
+        let smart_rmse = rmse(&smart_predictions);
+        let linfa_rmse = rmse(linfa_predictions.as_slice().unwrap());
+        println!("Benchmark quality | Support vector regression (medium holdout): SmartCore RMSE {smart_rmse:.4}, Linfa RMSE {linfa_rmse:.4}");
+        assert!(smart_rmse < 0.15);
+        assert!(linfa_rmse < 0.15);
+    }
 }

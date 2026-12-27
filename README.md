@@ -35,11 +35,13 @@ This repository compares training times for selected algorithms in [SmartCore](h
 | t-SNE                          |                 | ✓            |                   |
 | Diffusion Mapping              |                 | ✓            |                   |
 
-The [checked-in Criterion report](criterion/report/index.html) and the plots below show the run described in the [benchmark provenance](criterion/provenance.txt). The table above describes the versions used by the current source.
+The [public benchmark site](https://cmccomb.com/smartcore_vs_linfa/) shows the latest deployed run, with [benchmark provenance](https://cmccomb.com/smartcore_vs_linfa/criterion/provenance.txt) and [model quality checks](https://cmccomb.com/smartcore_vs_linfa/criterion/quality.txt). In the GitHub repository, the [checked-in Criterion report](criterion/report/index.html) and inline plots are the August 2022 archive. The table above describes the current source.
 
 ## Running the benchmarks
 
-Run `cargo test --locked` to check the library and its examples. Run `cargo bench --locked --bench my_benchmark` to generate a fresh report at `target/criterion/report/index.html`. The lockfile records the exact dependencies used for both commands.
+Run `cargo test --release --locked -- --show-output` to check the library, its examples, and the model quality checks. Run `cargo bench --locked --bench my_benchmark` to generate a fresh report at `target/criterion/report/index.html`. The lockfile records the exact dependencies used for both commands.
+
+GitHub Actions publishes the report from `main`. It collects 30 samples per case, with 10 samples for each library in the large Gaussian Naive Bayes pair because individual fits can take tens of seconds. The model quality checks run outside timed measurements.
 
 ## Considerations Besides Execution Time
 Over the process of creating this benchmark study, a few additional differences between the libraries emerged.
@@ -51,7 +53,7 @@ The documentation for `smartcore` is a bit more consistent across algorithms. Th
 Both libraries use their pure-Rust defaults in this suite. Linfa offers optional BLAS/LAPACK backends for algorithms that support them.
 
 ### Dataset Determinism
-Benchmark datasets are generated from a fixed seed for each [dataset size](src/utils.rs) and scenario (regression, classification, or clustering). Both libraries receive the same input data for each case.
+Benchmark datasets are generated from a fixed seed for each [dataset size](https://github.com/cmccomb/smartcore_vs_linfa/blob/main/src/utils.rs) and scenario (regression, classification, or clustering). Both libraries receive the same input data for each case.
 
 ## Results
 ### Regression
@@ -67,6 +69,8 @@ _No customization needed to equate algorithms._
 
 #### [Support Vector Regression](criterion/Support%20Vector%20Regression/report/index.html)
 
+Both implementations use a linear kernel, `C = 1`, and a loss epsilon of `0.1`. The quality check reports prediction RMSE on a shared 20% holdout from the medium fixture.
+
 ![](criterion/Support%20Vector%20Regression/report/violin.svg)
 
 
@@ -74,7 +78,7 @@ _No customization needed to equate algorithms._
 ### Classification
 #### [Logistic Regression](criterion/Logistic%20Regression/report/index.html)
 
-The benchmark uses SmartCore's defaults and sets Linfa's gradient tolerance to `1e-8` and maximum iterations to `1000`.
+Both implementations use L2 regularization with `alpha = 1`. Linfa uses a gradient tolerance of `1e-8` and a limit of `1000` iterations. The quality check reports accuracy on a shared 20% holdout from the medium fixture.
 
 ![](criterion/Logistic%20Regression/report/violin.svg)
 
@@ -100,6 +104,8 @@ Both implementations use a limit of 10 iterations. Linfa uses a single run.
 ![](criterion/K-Means%20Clustering/report/violin.svg)
 
 #### [DBSCAN](criterion/DBSCAN%20Clustering/report/index.html)
+
+Both implementations use five minimum points and a radius of `sqrt(2d)`, where `d` is the feature count. This radius is the root mean square distance between independent points from the same synthetic blob. The quality check verifies that each library recovers the known clusters at all three sizes.
 
 ![](criterion/DBSCAN%20Clustering/report/violin.svg)
 
