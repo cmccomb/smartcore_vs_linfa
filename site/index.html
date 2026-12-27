@@ -29,7 +29,7 @@
       <div class="section-heading">
         <div>
           <h2>Training time</h2>
-          <p>Median time per fit, with 95% bootstrap confidence intervals.</p>
+          <p id="results-description">Median time per fit, with 95% bootstrap confidence intervals.</p>
         </div>
         <div class="section-links"><a href="timings.csv" download>Download CSV</a><a href="criterion/report/index.html">Criterion report</a></div>
       </div>
@@ -45,6 +45,8 @@
               <label for="medium">Medium</label>
               <input type="radio" name="size" id="large" value="Large">
               <label for="large">Large</label>
+              <input type="radio" name="size" id="pooled" value="Pooled">
+              <label for="pooled">Pooled</label>
             </div>
           </fieldset>
           <label class="category-filter" for="category">Task
@@ -60,11 +62,11 @@
         </div>
 
         <div class="chart-caption">
-          <div class="legend">
+          <div id="timing-legend" class="legend">
             <span><i class="symbol smart"></i>SmartCore</span>
             <span><i class="symbol linfa"></i>Linfa</span>
           </div>
-          <span>Log scale · shorter times to the left</span>
+          <span id="scale-label">Log scale · shorter times to the left</span>
         </div>
         <div id="chart" class="chart" aria-label="Comparison of training times"></div>
         <p id="results-note" class="results-note"></p>
@@ -101,7 +103,7 @@
         </article>
         <article>
           <h3>Interpreting the results</h3>
-          <p>Intervals describe variation within this run. GitHub-hosted CPUs and runtimes can vary across runs. The synthetic fixtures exercise selected algorithms and parameter settings. Classifier accuracy and regression error use the same 200-row medium holdout.</p>
+          <p>Intervals describe uncertainty in median times within this run. Pooled ratios geometrically average each algorithm’s measured sizes, then give each algorithm equal weight in its group. Classifier accuracy and regression error use the same 200-row medium holdout. Hardware and timings can vary across runs.</p>
         </article>
       </div>
       <details class="settings">

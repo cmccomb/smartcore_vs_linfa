@@ -84,6 +84,7 @@ h1, h2, h3, p { margin: 0; }
 .case-category { display: block; margin-top: 3px; color: var(--muted); font-size: 0.72rem; }
 .plot { position: relative; display: block; height: 42px; margin-inline: 12px; }
 .gridline { position: absolute; inset-block: 0; width: 1px; background: #e9e5f0; }
+.gridline.parity { background: #a19aaf; }
 .trace { position: absolute; inset-inline: 0; height: 13px; }
 .trace.smart { top: 6px; color: var(--violet); }
 .trace.linfa { bottom: 6px; color: var(--green); }
@@ -92,6 +93,8 @@ h1, h2, h3, p { margin: 0; }
 .interval::before { left: 0; }
 .interval::after { right: 0; }
 .point { position: absolute; top: 2px; width: 9px; height: 9px; margin-left: -4px; box-shadow: 0 0 0 1px white; }
+.pooled-point { top: calc(50% - 4px); border-radius: 50%; background: var(--ink); }
+.pooled-value { justify-self: end; font-size: 0.85rem; font-weight: 660; font-variant-numeric: tabular-nums; }
 .case-values { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; text-align: right; font-size: 0.79rem; font-weight: 660; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .case-values .smart { color: var(--violet); }
 .case-values .linfa { color: var(--green); }
@@ -103,6 +106,8 @@ h1, h2, h3, p { margin: 0; }
 .case-details a { display: inline-block; margin-top: 4px; font-weight: 650; }
 .range { display: block; color: var(--muted); line-height: 1.45; }
 .case-ratio { grid-column: 1 / -1; padding-top: 7px; border-top: 1px solid var(--border); }
+.pooled-components { margin: 0 0 11px; padding: 8px 16px; list-style: none; background: var(--faint); border-radius: 8px; font-size: 0.83rem; }
+.pooled-components li { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding-block: 5px; }
 .results-note { margin: 6px 22px 14px; color: var(--muted); font-size: 0.8rem; }
 .empty { padding-block: 20px; color: var(--muted); }
 .quality-row { display: grid; grid-template-columns: minmax(135px, 210px) 1fr; gap: 4px 16px; padding-block: 9px; border-top: 1px solid var(--border); }
@@ -133,8 +138,8 @@ h1, h2, h3, p { margin: 0; }
   .section-heading p { font-size: 0.88rem; }
   .chart-controls, .chart-caption { padding-inline: 13px; }
   .chart-controls { column-gap: 12px; row-gap: 8px; }
-  .segmented label { padding-inline: 8px; }
-  .category-filter { flex: 1 1 105px; }
+  .segmented label { padding-inline: 7px; }
+  .category-filter { flex: 1 1 82px; }
   .category-filter select { min-width: 0; }
   .dataset-description { margin-left: 0; padding-bottom: 0; }
   .chart { padding-inline: 13px; }

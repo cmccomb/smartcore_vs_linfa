@@ -72,18 +72,29 @@ function makeScale(rows) {
   };
 }
 
-function chartAxis(scale) {
+function chartAxis(scale, format = time, nameLabel = "Algorithm", valueLabel = "Median fit time") {
   const axis = element("div", "chart-grid axis");
   axis.setAttribute("aria-hidden", "true");
   const ticks = element("div", "ticks");
   scale.ticks.forEach((value, index) => {
     const end = index === 0 ? " first" : index === scale.ticks.length - 1 ? " last" : "";
-    const label = element("span", "tick-label" + end, time(value));
+    const label = element("span", "tick-label" + end, format(value));
     label.style.left = scale.percent(value) + "%";
     ticks.append(label);
   });
-  axis.append(element("span", "axis-title", "Algorithm"), ticks, element("span", "axis-title", "Median fit time"));
+  axis.append(element("span", "axis-title", nameLabel), ticks, element("span", "axis-title", valueLabel));
   return axis;
+}
+
+function makePlot(scale, parity) {
+  const plot = element("span", "plot");
+  plot.setAttribute("aria-hidden", "true");
+  for (const value of scale.ticks) {
+    const line = element("span", value === parity ? "gridline parity" : "gridline");
+    line.style.left = scale.percent(value) + "%";
+    plot.append(line);
+  }
+  return plot;
 }
 
 function makeTrace(row, library, scale) {
@@ -103,13 +114,7 @@ function caseRow(row, scale) {
   const name = element("span");
   name.append(element("span", "case-name", row.algorithm), element("span", "case-category", row.category));
 
-  const plot = element("span", "plot");
-  plot.setAttribute("aria-hidden", "true");
-  for (const value of scale.ticks) {
-    const line = element("span", "gridline");
-    line.style.left = scale.percent(value) + "%";
-    plot.append(line);
-  }
+  const plot = makePlot(scale);
 
   const values = element("span", "case-values");
   const expanded = element("div", "case-details");
@@ -142,10 +147,89 @@ function caseRow(row, scale) {
   return details;
 }
 
+const formatRatio = (value) => number.format(value) + "×";
+
+function poolRow(pool, scale) {
+  const details = element("details", "case");
+  const header = element("summary", "chart-grid");
+  const name = element("span");
+  const count = pool.algorithms.length;
+  name.append(element("span", "case-name", pool.name), element("span", "case-category",
+    count + (count === 1 ? " algorithm" : " algorithms") + " · " + pool.pairs + (pool.pairs === 1 ? " pair" : " pairs")));
+
+  const plot = makePlot(scale, 1);
+  const marker = element("span", "point pooled-point");
+  marker.style.left = scale.percent(pool.ratio) + "%";
+  plot.append(marker);
+
+  const value = element("span", "pooled-value");
+  value.append(element("span", "sr-only", "SmartCore / Linfa ratio "), formatRatio(pool.ratio));
+  const chevron = element("span", "chevron");
+  chevron.setAttribute("aria-hidden", "true");
+  header.append(name, plot, value, chevron);
+
+  const components = element("ul", "pooled-components");
+  for (const algorithm of pool.algorithms) {
+    const item = element("li");
+    const label = element("span");
+    label.append(algorithm.name, element("span", "range", algorithm.sizes.join(", ")));
+    item.append(label, element("strong", "", formatRatio(algorithm.ratio)));
+    components.append(item);
+  }
+  details.append(header, components);
+  return details;
+}
+
+function previewNote() {
+  if (!data.preview) return "";
+  return provenance["Snapshot committed"] ?
+    "This preview uses the checked-in historical results. The methodology describes the current harness." :
+    "Preview timings use a development run. See the provenance for its sampling settings.";
+}
+
+function drawPools(category) {
+  const chart = get("chart");
+  const pools = data.pools.filter((pool) => !category || pool.name === category);
+  const measured = data.measurements.filter((row) => !category || row.category === category);
+  const sizeCount = new Set(measured.map((row) => row.size)).size;
+  get("dataset-description").textContent = measured.length + " measured pairs across " +
+    sizeCount + (sizeCount === 1 ? " dataset size" : " dataset sizes");
+  chart.setAttribute("aria-label", "Pooled SmartCore to Linfa timing ratios");
+
+  if (!pools.length) {
+    chart.append(element("p", "empty", "No timings in this run for the selected task."));
+  } else {
+    const extent = Math.max(1, Math.ceil(Math.max(...data.pools.map((pool) => Math.abs(Math.log10(pool.ratio))))));
+    const scale = {
+      ticks: [10 ** -extent, 1, 10 ** extent],
+      percent: (value) => (Math.log10(value) / extent + 1) * 50,
+    };
+    chart.append(chartAxis(scale, formatRatio, "Group", "SmartCore / Linfa"),
+      ...pools.map((pool) => poolRow(pool, scale)));
+  }
+  get("results-note").textContent = [
+    "Each algorithm contributes equally after its measured sizes are combined. Open a group to see which comparisons it includes.",
+    previewNote(),
+  ].filter(Boolean).join(" ");
+}
+
 function drawChart() {
   const size = document.querySelector('input[name="size"]:checked').value;
   const category = get("category").value;
   const chart = get("chart");
+  const pooled = size === "Pooled";
+  get("results-description").textContent = pooled ?
+    "Geometric averages of paired median time ratios across measured sizes." :
+    "Median time per fit, with 95% bootstrap confidence intervals.";
+  get("timing-legend").hidden = pooled;
+  get("scale-label").textContent = pooled ?
+    "Log scale · SmartCore shorter below 1× · Linfa shorter above 1×" : "Log scale · shorter times to the left";
+  chart.replaceChildren();
+  if (pooled) {
+    drawPools(category);
+    return;
+  }
+  chart.setAttribute("aria-label", "Comparison of training times");
   const measuredAtSize = data.measurements.filter((row) => row.size === size);
   const visible = measuredAtSize.filter((row) => !category || row.category === category);
   const { rows, features } = data.sizes[size];
@@ -153,7 +237,6 @@ function drawChart() {
     integer.format(rows) + " rows × " + features + " features · " +
     visible.length + (visible.length === 1 ? " comparison" : " comparisons");
 
-  chart.replaceChildren();
   if (visible.length) {
     const scale = makeScale(measuredAtSize);
     chart.append(chartAxis(scale), ...visible.map((row) => caseRow(row, scale)));
@@ -167,11 +250,7 @@ function drawChart() {
   if (size === "Large" && (!category || category === "Regression" || category === "Classification")) {
     notes.push("The support vector benchmarks run at small and medium sizes.");
   }
-  if (data.preview) {
-    notes.push(provenance["Snapshot committed"] ?
-      "This preview uses the checked-in historical results. The methodology describes the current harness." :
-      "Preview timings use a development run. See the provenance for its sampling settings.");
-  }
+  if (data.preview) notes.push(previewNote());
   if (visible.length) notes.push("Open an algorithm to see its confidence intervals, sample counts, and Criterion details.");
   get("results-note").textContent = notes.join(" ");
 }

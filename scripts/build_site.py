@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 import shutil
+from statistics import geometric_mean
 from urllib.parse import quote
 
 
@@ -79,6 +80,44 @@ def load_provenance(path):
     return fields
 
 
+def pool_measurements(measurements):
+    by_algorithm = {}
+    for case in measurements:
+        by_algorithm.setdefault(case["algorithm"], []).append(case)
+
+    algorithms = []
+    for name, cases in by_algorithm.items():
+        ratios = [
+            case["times"]["Smart"]["median_ns"] / case["times"]["Linfa"]["median_ns"]
+            for case in cases
+        ]
+        algorithms.append({
+            "name": name,
+            "category": cases[0]["category"],
+            "ratio": geometric_mean(ratios),
+            "sizes": [case["size"] for case in cases],
+        })
+
+    tasks = list(dict.fromkeys(GROUPS.values()))
+    groups = [
+        ("Overall", tasks),
+        ("Supervised", ("Regression", "Classification")),
+        ("Unsupervised", ("Clustering", "Dimensionality reduction")),
+        *((task, (task,)) for task in tasks),
+    ]
+    pools = []
+    for name, categories in groups:
+        members = [algorithm for algorithm in algorithms if algorithm["category"] in categories]
+        if members:
+            pools.append({
+                "name": name,
+                "ratio": geometric_mean(algorithm["ratio"] for algorithm in members),
+                "algorithms": members,
+                "pairs": sum(len(algorithm["sizes"]) for algorithm in members),
+            })
+    return pools
+
+
 def build(report, output, preview):
     cases = load_measurements(report)
     expected = {
@@ -118,6 +157,7 @@ def build(report, output, preview):
         "preview": preview,
         "provenance": provenance,
         "measurements": measurements,
+        "pools": pool_measurements(measurements),
         "quality": quality,
         "sizes": {name: {"rows": rows, "features": features} for name, (rows, features) in SIZES.items()},
     }
