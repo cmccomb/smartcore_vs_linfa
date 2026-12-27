@@ -3,9 +3,11 @@ use std::fmt::{Display, Formatter};
 use ndarray::Array2;
 use rand::rngs::StdRng;
 use rand::SeedableRng;
-use rand_distr::{Distribution, Normal};
+use rand_distr::{Distribution, Normal, StandardNormal};
 
 use smartcore::{dataset::Dataset, error::Failed, linalg::basic::matrix::DenseMatrix};
+
+pub(crate) const MODEL_SEED: u64 = 42;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum TestSize {
@@ -66,7 +68,9 @@ pub fn seeded_rng(test_size: TestSize, scenario: &str) -> StdRng {
     StdRng::seed_from_u64(scenario_seed(test_size, scenario))
 }
 
-/// Generate a deterministic linear regression dataset.
+/// Generate standard-normal features and a linear response with additive Gaussian noise.
+///
+/// Up to eight features carry signal, with the combined signal variance normalized to one.
 ///
 /// # Panics
 ///
@@ -88,18 +92,22 @@ pub fn make_regression(
     num_features: usize,
     noise: f32,
 ) -> Dataset<f32, f32> {
-    let noise = Normal::new(0.0, noise).unwrap();
+    let residual = Normal::new(0.0, noise).unwrap();
     let mut rng = seeded_rng(test_size, "regression");
+    let informative_features = num_features.min(8);
+    let signal_scale = (informative_features.max(1) as f32).sqrt().recip();
 
     let mut x: Vec<f32> = Vec::with_capacity(num_samples * num_features);
     let mut y: Vec<f32> = Vec::with_capacity(num_samples);
 
     for _ in 0..num_samples {
-        let mut yi: f32 = 1.0;
-        for _ in 0..num_features {
-            let xi = noise.sample(&mut rng);
+        let mut yi: f32 = 1.0 + residual.sample(&mut rng);
+        for feature in 0..num_features {
+            let xi: f32 = StandardNormal.sample(&mut rng);
             x.push(xi);
-            yi += xi;
+            if feature < informative_features {
+                yi += signal_scale * xi;
+            }
         }
         y.push(yi);
     }

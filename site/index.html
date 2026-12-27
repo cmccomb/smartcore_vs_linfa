@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Paired SmartCore and Linfa training-time benchmarks, with uncertainty, fit quality, and reproducible run details.">
+  <title>SmartCore vs Linfa · Rust ML Benchmarks</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#results">Skip to benchmark results</a>
+  <header class="wrap header">
+    <div class="header-top">
+      <h1>SmartCore <span>vs</span> Linfa</h1>
+      <nav aria-label="Main navigation">
+        <a href="#quality">Quality</a>
+        <a href="#methodology">Methodology</a>
+        <a href="https://github.com/cmccomb/smartcore_vs_linfa">Source</a>
+      </nav>
+    </div>
+    <p>Training-time comparisons for classical machine learning in Rust.</p>
+    <p id="run-meta" class="run-meta"></p>
+  </header>
+
+  <main>
+    <section id="results" class="wrap section">
+      <div class="section-heading">
+        <div>
+          <h2>Training time</h2>
+          <p id="results-description">Median time per fit, with 95% bootstrap confidence intervals.</p>
+        </div>
+        <div class="section-links"><a href="timings.csv" download>Download CSV</a><a href="criterion/report/index.html">Criterion report</a></div>
+      </div>
+
+      <div class="chart-card">
+        <div class="chart-controls">
+          <fieldset>
+            <legend>Dataset size</legend>
+            <div class="segmented">
+              <input type="radio" name="size" id="small" value="Small">
+              <label for="small">Small</label>
+              <input type="radio" name="size" id="medium" value="Medium" checked>
+              <label for="medium">Medium</label>
+              <input type="radio" name="size" id="large" value="Large">
+              <label for="large">Large</label>
+              <input type="radio" name="size" id="pooled" value="Pooled">
+              <label for="pooled">Pooled</label>
+            </div>
+          </fieldset>
+          <label class="category-filter" for="category">Task
+            <select id="category">
+              <option value="">All tasks</option>
+              <option>Regression</option>
+              <option>Classification</option>
+              <option>Clustering</option>
+              <option>Dimensionality reduction</option>
+            </select>
+          </label>
+          <p id="dataset-description" class="dataset-description" aria-live="polite"></p>
+        </div>
+
+        <div class="chart-caption">
+          <div id="timing-legend" class="legend">
+            <span><i class="symbol smart"></i>SmartCore</span>
+            <span><i class="symbol linfa"></i>Linfa</span>
+          </div>
+          <span id="scale-label">Log scale · shorter times to the left</span>
+        </div>
+        <div id="chart" class="chart" aria-label="Comparison of training times"></div>
+        <p id="results-note" class="results-note"></p>
+        <noscript><p class="results-note">Enable JavaScript for the interactive chart, or <a href="criterion/report/index.html">open the Criterion report</a>.</p></noscript>
+      </div>
+    </section>
+
+    <section id="quality" class="wrap section">
+      <div class="section-heading">
+        <div>
+          <h2>Model quality</h2>
+          <p>Checks on predictions, cluster assignments, and principal directions, measured outside the timing loop.</p>
+        </div>
+        <a id="quality-link" href="criterion/quality.txt" hidden>Quality log</a>
+      </div>
+      <div id="quality-results" class="quality-results"></div>
+    </section>
+
+    <section id="methodology" class="wrap section" aria-labelledby="methodology-heading">
+      <div class="section-heading">
+        <div>
+          <h2 id="methodology-heading">How the benchmarks run</h2>
+          <p>Each pair fits the same seeded fixture at the same size.</p>
+        </div>
+      </div>
+      <div class="method-grid">
+        <article>
+          <h3>Datasets</h3>
+          <p>Small is 100 × 10, medium is 1,000 × 50, and large is 10,000 × 100 (rows × features). Binary classification uses overlapping classes with four informative features. Regression has up to eight informative features and Gaussian response noise with standard deviation 0.3. Clustering uses 5, 10, and 20 Gaussian blobs by size.</p>
+        </article>
+        <article>
+          <h3>Timing protocol</h3>
+          <p>Criterion measures model fitting and teardown in the optimized build. Input generation and matrix conversion happen before timing. The published run uses one Rayon thread, fixed model seeds where available, and alternates which library runs first by size.</p>
+        </article>
+        <article>
+          <h3>Interpreting the results</h3>
+          <p>Intervals describe uncertainty in median times within this run. Pooled ratios geometrically average each algorithm’s measured sizes, then give each algorithm equal weight in its group. Classifier accuracy and regression error use the same 200-row medium holdout. Hardware and timings can vary across runs.</p>
+        </article>
+      </div>
+      <details class="settings">
+        <summary>Algorithm settings</summary>
+        <dl>
+          <div><dt>Linear regression</dt><dd>Ordinary least squares with an intercept.</dd></div>
+          <div><dt>Elastic net</dt><dd>Penalty 0.05, L1 ratio 0.5, and no feature standardization within either fit.</dd></div>
+          <div><dt>Logistic regression</dt><dd>L2 penalty 1. Linfa uses a gradient tolerance of 10⁻⁸ and up to 1,000 iterations.</dd></div>
+          <div><dt>Support vector methods</dt><dd>Linear kernels. SVR uses C = 0.1 and loss epsilon 0.1. SVC uses C = 1.</dd></div>
+          <div><dt>Decision trees</dt><dd>Gini impurity, depth at most 100, and at least two observations to split and one per leaf.</dd></div>
+          <div><dt>Gaussian naive Bayes</dt><dd>Library default settings.</dd></div>
+          <div><dt>K-means</dt><dd>Five clusters, one fit per library, and at most ten iterations. The libraries draw their initial centers independently.</dd></div>
+          <div><dt>DBSCAN</dt><dd>Five minimum points. The radius is √(2 × feature count), the root mean square distance within a synthetic blob.</dd></div>
+          <div><dt>PCA</dt><dd>Three components. Both inputs are scaled by 1/√(rows − 1) before timing.</dd></div>
+        </dl>
+      </details>
+      <div class="run-details">
+        <div><strong>Environment</strong><span id="environment"></span></div>
+        <div class="evidence-links"><a href="criterion/provenance.txt">Run provenance</a><a id="workflow-link" hidden>Workflow run</a><a id="commit-link" hidden>Source revision</a></div>
+      </div>
+    </section>
+  </main>
+
+  <script id="benchmark-data" type="application/json"><!--BENCHMARK_DATA--></script>
+</body>
+</html>

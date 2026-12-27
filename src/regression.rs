@@ -16,13 +16,31 @@ use smartcore::{
         Kernels,
     },
 };
-use std::{collections::HashMap, sync::LazyLock};
+use std::{collections::HashMap, hint::black_box, sync::LazyLock};
 
 use super::{make_regression, TestSize};
 use crate::array2_to_dense_matrix;
 
-const SVR_C: f64 = 1.0;
+const SVR_C: f64 = 0.1;
 const SVR_LOSS_EPSILON: f64 = 0.1;
+const ELASTIC_NET_PENALTY: f64 = 0.05;
+
+fn smartcore_elastic_net_params() -> ElasticNetParameters {
+    ElasticNetParameters::default()
+        .with_alpha(ELASTIC_NET_PENALTY)
+        .with_l1_ratio(0.5)
+        .with_max_iter(1000)
+        .with_tol(1e-4)
+        .with_normalize(false)
+}
+
+fn linfa_elastic_net_params() -> linfa_elasticnet::ElasticNetParams<f64> {
+    LinfaElasticNet::params()
+        .penalty(ELASTIC_NET_PENALTY)
+        .l1_ratio(0.5)
+        .max_iterations(1000)
+        .tolerance(1e-4)
+}
 
 fn smartcore_svr_params() -> SVRParameters<f64> {
     SVRParameters::default()
@@ -34,6 +52,7 @@ fn smartcore_svr_params() -> SVRParameters<f64> {
 fn linfa_svr_params() -> SvmParams<f64, f64> {
     LinfaSvm::params()
         .linear_kernel()
+        .eps(1e-3)
         .c_svr(SVR_C, Some(SVR_LOSS_EPSILON))
 }
 
@@ -73,7 +92,7 @@ fn build_regression_data(size: TestSize) -> RegressionData {
         TestSize::Large => (10000, 100),
     };
 
-    let dataset = make_regression(size, num_samples, num_features, 1.0);
+    let dataset = make_regression(size, num_samples, num_features, 0.3);
     dataset_to_regression_array(&dataset)
 }
 
@@ -118,7 +137,7 @@ pub fn get_linfa_regression_data(size: &TestSize) -> Dataset<f64, f64, Ix1> {
 /// smartcore_linear_regression(&x, &y);
 /// ```
 pub fn smartcore_linear_regression(x: &DenseMatrix<f64>, y: &Vec<f64>) {
-    SCLinearRegression::fit(x, y, LinearRegressionParameters::default()).unwrap();
+    black_box(SCLinearRegression::fit(x, y, LinearRegressionParameters::default()).unwrap());
 }
 
 /// Linfa linear regression
@@ -131,7 +150,7 @@ pub fn smartcore_linear_regression(x: &DenseMatrix<f64>, y: &Vec<f64>) {
 /// linfa_linear_regression(&get_linfa_regression_data(&TestSize::Small));
 /// ```
 pub fn linfa_linear_regression(dataset: &Dataset<f64, f64, Ix1>) {
-    LinfaLinearRegression::new().fit(dataset).unwrap();
+    black_box(LinfaLinearRegression::new().fit(dataset).unwrap());
 }
 
 /// Smartcore linear regression
@@ -145,16 +164,7 @@ pub fn linfa_linear_regression(dataset: &Dataset<f64, f64, Ix1>) {
 /// smartcore_elasticnet_regression(&x, &y);
 /// ```
 pub fn smartcore_elasticnet_regression(x: &DenseMatrix<f64>, y: &Vec<f64>) {
-    SCElasticNet::fit(
-        x,
-        y,
-        ElasticNetParameters::default()
-            .with_alpha(0.5)
-            .with_l1_ratio(0.5)
-            .with_max_iter(1000)
-            .with_tol(1e-4),
-    )
-    .unwrap();
+    black_box(SCElasticNet::fit(x, y, smartcore_elastic_net_params()).unwrap());
 }
 
 /// Linfa linear regression
@@ -167,13 +177,7 @@ pub fn smartcore_elasticnet_regression(x: &DenseMatrix<f64>, y: &Vec<f64>) {
 /// linfa_elasticnet_regression(&get_linfa_regression_data(&TestSize::Small));
 /// ```
 pub fn linfa_elasticnet_regression(dataset: &Dataset<f64, f64, Ix1>) {
-    LinfaElasticNet::params()
-        .penalty(0.5)
-        .l1_ratio(0.5)
-        .max_iterations(1000)
-        .tolerance(1e-4)
-        .fit(dataset)
-        .unwrap();
+    black_box(linfa_elastic_net_params().fit(dataset).unwrap());
 }
 
 /// svm smartcore
@@ -187,7 +191,7 @@ pub fn linfa_elasticnet_regression(dataset: &Dataset<f64, f64, Ix1>) {
 /// smartcore_svm_regression(&x, &y);
 /// ```
 pub fn smartcore_svm_regression(x: &DenseMatrix<f64>, y: &Vec<f64>) {
-    SCSVR::fit(x, y, &smartcore_svr_params()).unwrap();
+    black_box(SCSVR::fit(x, y, &smartcore_svr_params()).unwrap());
 }
 
 /// svm linfa
@@ -200,7 +204,7 @@ pub fn smartcore_svm_regression(x: &DenseMatrix<f64>, y: &Vec<f64>) {
 /// linfa_svm_regression(&get_linfa_regression_data(&TestSize::Small));
 /// ```
 pub fn linfa_svm_regression(dataset: &Dataset<f64, f64, Ix1>) {
-    linfa_svr_params().fit(dataset).unwrap();
+    black_box(linfa_svr_params().fit(dataset).unwrap());
 }
 
 #[cfg(test)]
@@ -208,17 +212,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn benchmark_quality_support_vector_regression() {
+    fn benchmark_quality_regression() {
         let (train, holdout) = get_linfa_regression_data(&TestSize::Medium).split_with_ratio(0.8);
         let train_x = array2_to_dense_matrix(train.records()).unwrap();
         let train_y = train.targets().to_vec();
         let holdout_x = array2_to_dense_matrix(holdout.records()).unwrap();
-        let params = smartcore_svr_params();
-        let smart = SCSVR::fit(&train_x, &train_y, &params).unwrap();
-        let linfa = linfa_svr_params().fit(&train).unwrap();
-
-        let smart_predictions = smart.predict(&holdout_x).unwrap();
-        let linfa_predictions = linfa.predict(holdout.records());
         let rmse = |predictions: &[f64]| {
             assert_eq!(predictions.len(), holdout.nsamples());
             (predictions
@@ -229,10 +227,46 @@ mod tests {
                 / holdout.nsamples() as f64)
                 .sqrt()
         };
-        let smart_rmse = rmse(&smart_predictions);
-        let linfa_rmse = rmse(linfa_predictions.as_slice().unwrap());
-        println!("Benchmark quality | Support vector regression (medium holdout): SmartCore RMSE {smart_rmse:.4}, Linfa RMSE {linfa_rmse:.4}");
-        assert!(smart_rmse < 0.15);
-        assert!(linfa_rmse < 0.15);
+        let check = |name, smart: Vec<f64>, linfa: Array1<f64>| {
+            let smart_rmse = rmse(&smart);
+            let linfa_rmse = rmse(linfa.as_slice().unwrap());
+            println!("Benchmark quality | {name} (medium holdout): SmartCore RMSE {smart_rmse:.4}, Linfa RMSE {linfa_rmse:.4}");
+            assert!(smart_rmse < 0.45, "{name} SmartCore {smart_rmse}");
+            assert!(linfa_rmse < 0.45, "{name} Linfa {linfa_rmse}");
+        };
+        check(
+            "Linear Regression",
+            SCLinearRegression::fit(&train_x, &train_y, LinearRegressionParameters::default())
+                .unwrap()
+                .predict(&holdout_x)
+                .unwrap(),
+            LinfaLinearRegression::new()
+                .fit(&train)
+                .unwrap()
+                .predict(holdout.records()),
+        );
+        check(
+            "Elastic Net",
+            SCElasticNet::fit(&train_x, &train_y, smartcore_elastic_net_params())
+                .unwrap()
+                .predict(&holdout_x)
+                .unwrap(),
+            linfa_elastic_net_params()
+                .fit(&train)
+                .unwrap()
+                .predict(holdout.records()),
+        );
+        let params = smartcore_svr_params();
+        check(
+            "Support Vector Regression",
+            SCSVR::fit(&train_x, &train_y, &params)
+                .unwrap()
+                .predict(&holdout_x)
+                .unwrap(),
+            linfa_svr_params()
+                .fit(&train)
+                .unwrap()
+                .predict(holdout.records()),
+        );
     }
 }
