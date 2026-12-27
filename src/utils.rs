@@ -16,6 +16,16 @@ pub enum TestSize {
     Large,
 }
 
+impl TestSize {
+    pub(crate) fn shape(self) -> (usize, usize) {
+        match self {
+            Self::Small => (100, 10),
+            Self::Medium => (1000, 50),
+            Self::Large => (10000, 100),
+        }
+    }
+}
+
 impl Display for TestSize {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -37,6 +47,12 @@ fn scenario_seed(test_size: TestSize, scenario: &str) -> u64 {
         ("clustering", TestSize::Small) => 0xC1C7_0111,
         ("clustering", TestSize::Medium) => 0xC1C7_0222,
         ("clustering", TestSize::Large) => 0xC1C7_0333,
+        ("density", TestSize::Small) => 0xDB5C_A101,
+        ("density", TestSize::Medium) => 0xDB5C_A102,
+        ("density", TestSize::Large) => 0xDB5C_A103,
+        ("pca", TestSize::Small) => 0x0CA0_0101,
+        ("pca", TestSize::Medium) => 0x0CA0_0102,
+        ("pca", TestSize::Large) => 0x0CA0_0103,
         _ => panic!(
             "no deterministic seed registered for scenario '{scenario}' and test size '{test_size}'"
         ),
