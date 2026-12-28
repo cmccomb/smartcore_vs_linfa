@@ -1,0 +1,23 @@
+{
+  "CPU Counters": {
+    "allEventsAndFormulas": [
+      "YnBsaXN0MDDUAQIDBAUGBwpYJHZlcnNpb25ZJGFyY2hpdmVyVCR0b3BYJG9iamVjdHMSAAGGoF8QD05TS2V5ZWRBcmNoaXZlctEICVRyb290gAGmCwwdHh8gVSRudWxs2A0ODxAREhMUFRYWGBkaGxlWJGNsYXNzXxARX2Zvcm11bGFFdmFsdWF0b3JcX2Zvcm11bGFUZXh0XF9leHBsYW5hdGlvbllfbW5lbW9uaWNcX2JlaW5nRWRpdGVkXF9kaXNwbGF5TmFtZV8QEF9hbGlhc09yTW5lbW9uaWOABYAAgACABIADCIACgANcSW5zdHJ1Y3Rpb25zXxASRklYRURfSU5TVFJVQ1RJT05TXxAYQWxsIHJldGlyZWQgaW5zdHJ1Y3Rpb25z0iEiIyRaJGNsYXNzbmFtZVgkY2xhc3Nlc18QHVhSQ291bnRlcnNTZXR1cEV2ZW50T3JGb3JtdWxhoiUmXxAdWFJDb3VudGVyc1NldHVwRXZlbnRPckZvcm11bGFYTlNPYmplY3QACAARABoAJAApADIANwBJAEwAUQBTAFoAYABxAHgAjACZAKYAsAC9AMoA3QDfAOEA4wDlAOcA6ADqAOwA+QEOASkBLgE5AUIBYgFlAYUAAAAAAAACAQAAAAAAAAAnAAAAAAAAAAAAAAAAAAABjg=="
+    ],
+    "configurationType": {
+      "manual": {}
+    },
+    "countingLevel": "EL0",
+    "pmiEventAliasOrMnemonic": "",
+    "pmiThreshold": 1000000,
+    "processBucketSize": 10,
+    "sampleByTime": true,
+    "selectedCountingMode": {
+      "analysisMode": "bottleneck",
+      "countingMode": "bottlenecks"
+    },
+    "selectedCountingModeDisplayName": "CPU Bottlenecks",
+    "useDebuggingInformation": false,
+    "useHighFrequencyForGuidedMode": false,
+    "useHighFrequencyForManualMode": false
+  }
+}

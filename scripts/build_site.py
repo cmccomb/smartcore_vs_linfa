@@ -50,6 +50,7 @@ HISTORICAL_GROUPS = {
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "site"
 DATA = ROOT / "data" / "run.json"
+OPERATIONS = ROOT / "data" / "operations.json"
 
 
 def box_summary(values):
@@ -195,14 +196,14 @@ def load_provenance(path):
     return fields
 
 
-def algorithm_ratios(measurements):
+def algorithm_ratios(measurements, ratio_field="ratio"):
     by_algorithm = {}
     for case in measurements:
         by_algorithm.setdefault(case["algorithm"], []).append(case)
 
     algorithms = []
     for name, cases in by_algorithm.items():
-        ratios = [case["ratio"] for case in cases]
+        ratios = [case[ratio_field] for case in cases]
         algorithms.append({
             "name": name,
             "category": cases[0]["category"],
@@ -222,8 +223,8 @@ def pool_summary(name, members):
     }
 
 
-def pool_measurements(measurements):
-    algorithms = algorithm_ratios(measurements)
+def pool_measurements(measurements, ratio_field="ratio"):
+    algorithms = algorithm_ratios(measurements, ratio_field)
     tasks = list(dict.fromkeys(GROUPS.values()))
     groups = [
         ("Overall", tasks),
@@ -239,10 +240,12 @@ def pool_measurements(measurements):
     return pools
 
 
-def pool_sizes(measurements):
+def pool_sizes(measurements, ratio_field="ratio"):
     by_task = {category: [] for category in ("", *dict.fromkeys(GROUPS.values()))}
     for size in SIZES:
-        algorithms = algorithm_ratios(case for case in measurements if case["size"] == size)
+        algorithms = algorithm_ratios(
+            (case for case in measurements if case["size"] == size), ratio_field
+        )
         for category, pools in by_task.items():
             members = [algorithm for algorithm in algorithms if not category or algorithm["category"] == category]
             if members:
@@ -300,8 +303,45 @@ def write_snapshot(report, output=DATA, preview=False):
     return data
 
 
+def with_operations(data):
+    operations = json.loads(OPERATIONS.read_text())
+    measured = {
+        (item["algorithm"], item["size"], item["library"]): item
+        for item in operations["measurements"]
+    }
+    expected = {
+        (case["algorithm"], case["size"], library)
+        for case in data["measurements"]
+        for library in LIBRARIES
+    }
+    actual = set(measured)
+    if not expected.issubset(actual) or (not data.get("preview") and actual != expected):
+        raise ValueError("Retired-instruction coverage does not match the timing snapshot")
+    for case in data["measurements"]:
+        case["operations"] = {}
+        for library in LIBRARIES:
+            operation = measured[(case["algorithm"], case["size"], library)]
+            case["operations"][library] = {
+                key: operation[key]
+                for key in ("iterations", "duration_ns", "counter_samples",
+                            "retired_instructions", "instructions_per_fit")
+            }
+        case["operation_ratio"] = (
+            case["operations"]["Smart"]["instructions_per_fit"]
+            / case["operations"]["Linfa"]["instructions_per_fit"]
+        )
+    data["operation_pools"] = pool_measurements(data["measurements"], "operation_ratio")
+    data["operation_size_pools"] = pool_sizes(data["measurements"], "operation_ratio")
+    data["operation_environment"] = {
+        **operations["environment"],
+        "counter": operations["counter"],
+        "sampling_interval_ns": operations["sampling_interval_ns"],
+    }
+    return data
+
+
 def render(data_path=DATA, output=ROOT / "dist" / "index.html"):
-    data = json.loads(data_path.read_text())
+    data = with_operations(json.loads(data_path.read_text()))
     for field in ("provenance", "measurements", "pools", "size_pools", "quality", "sizes"):
         if field not in data:
             raise ValueError(f"Saved run is missing {field}")
