@@ -24,11 +24,12 @@ python3 scripts/run_benchmarks.py
 
 The runner checks every model pair, measures the libraries in both execution orders, replaces `data/run.json`, and rebuilds the explorer. A full run can take several hours because every published case receives two Criterion passes. Add `--preview` for a shorter development run over the small and medium datasets.
 
-The saved environment records the CPU, operating system, compiler, crate versions, thread count, sampling settings, workflow run, and source revision. The included measurements were collected on an AMD EPYC 9V74 using rustc 1.100.1, SmartCore 0.9.1, and Linfa 0.9.0.
+The saved environment records the CPU, operating system, compiler, crate versions, thread count, sampling settings, and source revision. The included measurements were collected on an Apple M3 using rustc 1.100.0, SmartCore 0.9.1, and Linfa 0.9.0.
 
 ## What is being compared
 
-- The suite covers regression, classification, clustering, and dimensionality reduction. Small, medium, and large fixtures contain 100 × 10, 1,000 × 50, and 10,000 × 100 rows × features.
+- The suite covers regression, classification, clustering, and dimensionality reduction. Small, medium, large, and extra-large fixtures contain 100 × 10, 1,000 × 50, 10,000 × 100, and 100,000 × 100 rows × features.
+- Extra-large cases use 10 samples per pass. Kernel SVMs and hierarchical clustering stop at medium; Gaussian Naive Bayes and DBSCAN stop at large because their measured scaling would otherwise dominate the suite.
 - Each pair receives the same deterministic records and targets. Supervised models use an independently seeded 1,024-row holdout for the quality gate.
 - Timings include native fit and model teardown. DBSCAN and hierarchical clustering include producing labels, while PCA and SVD include producing their full measured outputs.
 - Each case runs in two fresh Criterion processes, once with SmartCore first and once with Linfa first. Both passes use one Rayon thread and the same logical CPU when Linux affinity is available.

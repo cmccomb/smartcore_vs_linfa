@@ -1,5 +1,11 @@
 # Release history
 
+## 0.3.0
+
+- Added a 100,000 × 100 extra-large dataset tier for 11 workloads, with 10 timing samples per pass.
+- Kept kernel SVMs and hierarchical clustering capped at medium, and Gaussian Naive Bayes and DBSCAN capped at large, based on their measured scaling.
+- Extended quality gates, pooled comparisons, downloads, documentation, and UI coverage notes to the new tier.
+
 ## 0.2.0
 
 - Aligned the repository, README, and benchmark explorer with the matrix-inversion benchmark project.

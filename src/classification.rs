@@ -155,6 +155,10 @@ static CLASSIFICATION_DATA_CACHE: LazyLock<ClassificationCache> = LazyLock::new(
             build_classification_data(TestSize::Medium),
         ),
         (TestSize::Large, build_classification_data(TestSize::Large)),
+        (
+            TestSize::ExtraLarge,
+            build_classification_data(TestSize::ExtraLarge),
+        ),
     ])
 });
 
@@ -494,7 +498,7 @@ mod tests {
 
     #[test]
     fn benchmark_quality_discrete_naive_bayes() {
-        for size in [TestSize::Small, TestSize::Medium, TestSize::Large] {
+        for size in TestSize::ALL {
             let features = size.shape().1;
             let (records, targets) =
                 classification_fixture(holdout_rng(size, "classification"), HOLDOUT_ROWS, features);
@@ -546,7 +550,7 @@ mod tests {
 
     #[test]
     fn benchmark_quality_classification() {
-        for size in [TestSize::Small, TestSize::Medium, TestSize::Large] {
+        for size in TestSize::ALL {
             let train = get_linfa_classification_data(&size);
             let (records, expected) = classification_fixture(
                 holdout_rng(size, "classification"),
@@ -600,35 +604,37 @@ mod tests {
                 linfa.predict(&records),
             );
 
-            let smart =
-                SCGaussianNB::fit(&train_x, &train_y, GaussianNBParameters::default()).unwrap();
-            let linfa = linfa_gnb_params().fit(&train).unwrap();
-            let ll = linfa.joint_log_likelihood(records.view());
-            for (row_id, row) in records.rows().into_iter().enumerate() {
-                let score = |class| {
-                    let mut score = f64::ln(smart.class_priors()[class]);
-                    for (feature, value) in row.iter().enumerate() {
-                        let means: &Vec<f64> = &smart.theta()[class];
-                        let variances: &Vec<f64> = &smart.var()[class];
-                        score -= 0.5
-                            * ((value - means[feature]).powi(2) / variances[feature]
-                                + variances[feature].ln());
-                    }
-                    score
-                };
-                let gap = (score(1) - score(0)) - (ll[&1][row_id] - ll[&0][row_id]);
-                assert!(
-                    gap.abs() < 1e-8,
-                    "Gaussian Naive Bayes {size}: log-odds gap {gap}"
+            if size != TestSize::ExtraLarge {
+                let smart =
+                    SCGaussianNB::fit(&train_x, &train_y, GaussianNBParameters::default()).unwrap();
+                let linfa = linfa_gnb_params().fit(&train).unwrap();
+                let ll = linfa.joint_log_likelihood(records.view());
+                for (row_id, row) in records.rows().into_iter().enumerate() {
+                    let score = |class| {
+                        let mut score = f64::ln(smart.class_priors()[class]);
+                        for (feature, value) in row.iter().enumerate() {
+                            let means: &Vec<f64> = &smart.theta()[class];
+                            let variances: &Vec<f64> = &smart.var()[class];
+                            score -= 0.5
+                                * ((value - means[feature]).powi(2) / variances[feature]
+                                    + variances[feature].ln());
+                        }
+                        score
+                    };
+                    let gap = (score(1) - score(0)) - (ll[&1][row_id] - ll[&0][row_id]);
+                    assert!(
+                        gap.abs() < 1e-8,
+                        "Gaussian Naive Bayes {size}: log-odds gap {gap}"
+                    );
+                }
+                check(
+                    "Gaussian Naive Bayes",
+                    smart.predict(&holdout_x).unwrap(),
+                    linfa.predict(&records),
                 );
             }
-            check(
-                "Gaussian Naive Bayes",
-                smart.predict(&holdout_x).unwrap(),
-                linfa.predict(&records),
-            );
 
-            if size != TestSize::Large {
+            if TestSize::SMALL_MEDIUM.contains(&size) {
                 let svc_params = smartcore_svc_params();
                 let smart = SCSVC::fit(&train_x, &train_y, &svc_params).unwrap();
                 let linfa = linfa_svc_params()

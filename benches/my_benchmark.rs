@@ -10,9 +10,6 @@ use smartcore_vs_linfa::{
 };
 use std::hint::black_box;
 
-const ALL_SIZES: [TestSize; 3] = [TestSize::Small, TestSize::Medium, TestSize::Large];
-const SMALL_MEDIUM: [TestSize; 2] = [TestSize::Small, TestSize::Medium];
-
 fn benchmark_pair(
     group: &mut BenchmarkGroup<'_, WallTime>,
     size: TestSize,
@@ -21,6 +18,9 @@ fn benchmark_pair(
 ) {
     // Flat sampling makes Criterion show average iteration time for each sample.
     group.sampling_mode(SamplingMode::Flat);
+    if size == TestSize::ExtraLarge {
+        group.sample_size(10);
+    }
     // A fresh benchmark process reverses every pair in the second pass.
     if std::env::var_os("BENCHMARK_LINFA_FIRST").is_some() {
         group.bench_function(format!("{size}/Linfa"), linfa);
@@ -34,7 +34,7 @@ fn benchmark_pair(
 fn linear_regression_benchmark(c: &mut Criterion) {
     let mut bm = c.benchmark_group("Linear Regression");
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
-    for test_size in &ALL_SIZES {
+    for test_size in &TestSize::ALL {
         benchmark_pair(
             &mut bm,
             *test_size,
@@ -61,7 +61,7 @@ fn regularized_regression_benchmark(
 ) {
     let mut bm = c.benchmark_group(name);
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
-    for size in ALL_SIZES {
+    for size in TestSize::ALL {
         let dataset = dataset(&size);
         let dense = array2_to_dense_matrix(dataset.records()).unwrap();
         let targets = dataset.targets().to_vec();
@@ -107,7 +107,7 @@ fn lasso_regression_benchmark(c: &mut Criterion) {
 fn svr_benchmark(c: &mut Criterion) {
     let mut bm = c.benchmark_group("Support Vector Regression");
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
-    for test_size in &SMALL_MEDIUM {
+    for test_size in &TestSize::SMALL_MEDIUM {
         benchmark_pair(
             &mut bm,
             *test_size,
@@ -128,7 +128,7 @@ fn svr_benchmark(c: &mut Criterion) {
 fn logistic_regression_benchmark(c: &mut Criterion) {
     let mut bm = c.benchmark_group("Logistic Regression");
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
-    for test_size in &ALL_SIZES {
+    for test_size in &TestSize::ALL {
         benchmark_pair(
             &mut bm,
             *test_size,
@@ -149,7 +149,7 @@ fn logistic_regression_benchmark(c: &mut Criterion) {
 fn decision_stump_benchmark(c: &mut Criterion) {
     let mut bm = c.benchmark_group("Decision Stump Classification");
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
-    for test_size in &ALL_SIZES {
+    for test_size in &TestSize::ALL {
         benchmark_pair(
             &mut bm,
             *test_size,
@@ -170,7 +170,7 @@ fn decision_stump_benchmark(c: &mut Criterion) {
 fn gnb_benchmark(c: &mut Criterion) {
     let mut bm = c.benchmark_group("Gaussian Naive Bayes");
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
-    for test_size in &ALL_SIZES {
+    for test_size in &TestSize::THROUGH_LARGE {
         if *test_size == TestSize::Large {
             // A single large SmartCore fit can take tens of seconds.
             bm.sample_size(10);
@@ -195,7 +195,7 @@ fn gnb_benchmark(c: &mut Criterion) {
 fn bernoulli_benchmark(c: &mut Criterion) {
     let mut bm = c.benchmark_group("Bernoulli Naive Bayes");
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
-    for size in ALL_SIZES {
+    for size in TestSize::ALL {
         let dataset = smartcore_vs_linfa::bernoulli_dataset(size);
         let dense = array2_to_dense_matrix(dataset.records()).unwrap();
         let targets = dataset.targets().mapv(|label| label as u32).to_vec();
@@ -218,7 +218,7 @@ fn bernoulli_benchmark(c: &mut Criterion) {
 fn multinomial_benchmark(c: &mut Criterion) {
     let mut bm = c.benchmark_group("Multinomial Naive Bayes");
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
-    for size in ALL_SIZES {
+    for size in TestSize::ALL {
         let dataset = smartcore_vs_linfa::multinomial_dataset(size);
         let dense = smartcore_vs_linfa::smartcore_count_records(dataset.records());
         let targets = dataset.targets().mapv(|label| label as u32).to_vec();
@@ -241,7 +241,7 @@ fn multinomial_benchmark(c: &mut Criterion) {
 fn svc_benchmark(c: &mut Criterion) {
     let mut bm = c.benchmark_group("Support Vector Classification");
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
-    for test_size in &SMALL_MEDIUM {
+    for test_size in &TestSize::SMALL_MEDIUM {
         benchmark_pair(
             &mut bm,
             *test_size,
@@ -262,7 +262,7 @@ fn svc_benchmark(c: &mut Criterion) {
 fn kmeans_clustering_benchmark(c: &mut Criterion) {
     let mut bm = c.benchmark_group("K-Means Clustering");
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
-    for test_size in &ALL_SIZES {
+    for test_size in &TestSize::ALL {
         benchmark_pair(
             &mut bm,
             *test_size,
@@ -281,7 +281,7 @@ fn kmeans_clustering_benchmark(c: &mut Criterion) {
 fn dbscan_clustering_benchmark(c: &mut Criterion) {
     let mut bm = c.benchmark_group("DBSCAN Clustering");
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
-    for test_size in &ALL_SIZES {
+    for test_size in &TestSize::THROUGH_LARGE {
         let records = dbscan_records(*test_size);
         let dense = array2_to_dense_matrix(&records).expect("valid DBSCAN matrix");
         benchmark_pair(
@@ -300,7 +300,7 @@ fn dbscan_clustering_benchmark(c: &mut Criterion) {
 fn hierarchical_benchmark(c: &mut Criterion) {
     let mut bm = c.benchmark_group("Hierarchical Clustering");
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
-    for size in SMALL_MEDIUM {
+    for size in TestSize::SMALL_MEDIUM {
         let records = smartcore_vs_linfa::x_unsupervised(&size);
         let dense = array2_to_dense_matrix(&records).unwrap();
         benchmark_pair(
@@ -315,7 +315,7 @@ fn hierarchical_benchmark(c: &mut Criterion) {
 fn pca_benchmark(c: &mut Criterion) {
     let mut bm = c.benchmark_group("PCA");
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
-    for test_size in &ALL_SIZES {
+    for test_size in &TestSize::ALL {
         let records = pca_records(*test_size);
         let x = array2_to_dense_matrix(&records).expect("valid PCA matrix");
         let dataset = Dataset::from(records);
@@ -336,7 +336,7 @@ fn pca_benchmark(c: &mut Criterion) {
 fn svd_benchmark(c: &mut Criterion) {
     let mut bm = c.benchmark_group("SVD");
     bm.plot_config(PlotConfiguration::default().summary_scale(AxisScale::Logarithmic));
-    for size in ALL_SIZES {
+    for size in TestSize::ALL {
         let records = pca_records(size);
         let dense = array2_to_dense_matrix(&records).unwrap();
         benchmark_pair(

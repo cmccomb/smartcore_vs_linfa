@@ -14,14 +14,20 @@ pub enum TestSize {
     Small,
     Medium,
     Large,
+    ExtraLarge,
 }
 
 impl TestSize {
+    pub const ALL: [Self; 4] = [Self::Small, Self::Medium, Self::Large, Self::ExtraLarge];
+    pub const THROUGH_LARGE: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
+    pub const SMALL_MEDIUM: [Self; 2] = [Self::Small, Self::Medium];
+
     pub(crate) fn shape(self) -> (usize, usize) {
         match self {
             Self::Small => (100, 10),
             Self::Medium => (1000, 50),
             Self::Large => (10000, 100),
+            Self::ExtraLarge => (100000, 100),
         }
     }
 }
@@ -32,6 +38,7 @@ impl Display for TestSize {
             TestSize::Small => write!(f, "Small"),
             TestSize::Medium => write!(f, "Medium"),
             TestSize::Large => write!(f, "Large"),
+            TestSize::ExtraLarge => write!(f, "Extra large"),
         }
     }
 }
@@ -41,21 +48,27 @@ fn scenario_seed(test_size: TestSize, scenario: &str) -> u64 {
         ("regression", TestSize::Small) => 0xA11C_E511,
         ("regression", TestSize::Medium) => 0xA11C_E522,
         ("regression", TestSize::Large) => 0xA11C_E533,
+        ("regression", TestSize::ExtraLarge) => 0xA11C_E544,
         ("classification", TestSize::Small) => 0xC1A5_51F1,
         ("classification", TestSize::Medium) => 0xC1A5_5202,
         ("classification", TestSize::Large) => 0xC1A5_5303,
+        ("classification", TestSize::ExtraLarge) => 0xC1A5_5404,
         ("multinomial", TestSize::Small) => 0xC04E_7101,
         ("multinomial", TestSize::Medium) => 0xC04E_7102,
         ("multinomial", TestSize::Large) => 0xC04E_7103,
+        ("multinomial", TestSize::ExtraLarge) => 0xC04E_7104,
         ("clustering", TestSize::Small) => 0xC1C7_0111,
         ("clustering", TestSize::Medium) => 0xC1C7_0222,
         ("clustering", TestSize::Large) => 0xC1C7_0333,
+        ("clustering", TestSize::ExtraLarge) => 0xC1C7_0444,
         ("density", TestSize::Small) => 0xDB5C_A101,
         ("density", TestSize::Medium) => 0xDB5C_A102,
         ("density", TestSize::Large) => 0xDB5C_A103,
+        ("density", TestSize::ExtraLarge) => 0xDB5C_A104,
         ("pca", TestSize::Small) => 0x0CA0_0101,
         ("pca", TestSize::Medium) => 0x0CA0_0102,
         ("pca", TestSize::Large) => 0x0CA0_0103,
+        ("pca", TestSize::ExtraLarge) => 0x0CA0_0104,
         _ => panic!(
             "no deterministic seed registered for scenario '{scenario}' and test size '{test_size}'"
         ),
