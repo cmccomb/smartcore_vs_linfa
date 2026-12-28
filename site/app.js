@@ -34,6 +34,10 @@ function count(value, formatter = number) {
   return formatter.format(value) + " instructions";
 }
 
+function compactCount(value) {
+  return count(value).replace(" instructions", "");
+}
+
 function formatDate(value) {
   const date = new Date(value);
   return Number.isNaN(date.valueOf()) ? "" :
@@ -202,7 +206,8 @@ function caseRow(row, scale, metric) {
     } else {
       const measurement = row.operations[library.id];
       plot.append(plotMark("operation-point " + library.color, measurement.instructions_per_fit, scale));
-      value.append(element("span", "sr-only", library.name + " "), count(measurement.instructions_per_fit));
+      value.append(element("span", "sr-only", library.name + " "), compactCount(measurement.instructions_per_fit),
+        element("span", "sr-only", " instructions"));
       detail.append(
         element("strong", "", library.name + " · " + count(measurement.instructions_per_fit)),
         element("span", "range", integer.format(measurement.retired_instructions) +
