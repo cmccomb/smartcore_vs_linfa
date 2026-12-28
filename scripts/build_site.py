@@ -1,14 +1,11 @@
-"""Build the benchmark site from a Criterion report directory."""
+"""Render the saved benchmark run into a self-contained page."""
 
 import argparse
-import csv
-from hashlib import sha256
 import json
 import math
 from pathlib import Path
-import shutil
 from statistics import geometric_mean
-from urllib.parse import quote
+import tomllib
 
 
 GROUPS = {
@@ -45,7 +42,9 @@ HISTORICAL_GROUPS = {
     "Decision Tree Classification": "Classification",
     "Random Forest Classification": "Classification",
 }
-SITE = Path(__file__).resolve().parents[1] / "site"
+ROOT = Path(__file__).resolve().parents[1]
+SITE = ROOT / "site"
+DATA = ROOT / "data" / "run.json"
 
 
 def box_summary(values):
@@ -86,7 +85,7 @@ def read_samples(sample, case, expected_samples):
             for elapsed, count in zip(times, iters)]
 
 
-def load_measurements(report, prefix, groups, sample_count=None):
+def load_measurements(report, groups, sample_count=None):
     cases = {}
     for path in sorted(report.glob("*/*/new/benchmark.json")):
         metadata = json.loads(path.read_text())
@@ -121,7 +120,6 @@ def load_measurements(report, prefix, groups, sample_count=None):
             "median_ns": values[1],
             "upper_ns": values[2],
             "samples": len(samples),
-            "url": prefix + quote(report_path.relative_to(report).as_posix()),
             "observations": samples,
         }
     for case, pair in cases.items():
@@ -164,9 +162,7 @@ def summarize(algorithm, category, size, pairs):
         for order, pair in pairs.items():
             measurement = pair[library]
             values.extend(sample["ns_per_iteration"] for sample in measurement["observations"])
-            passes.append({"name": PASSES.get(order, "Historical run"), **{
-                key: value for key, value in measurement.items() if key != "observations"
-            }})
+            passes.append({"name": PASSES.get(order, "Historical run"), **measurement})
         box = box_summary(values)
         times[library] = {"box": box, "median_ns": box["median"], "passes": passes}
     ratios = [
@@ -245,14 +241,14 @@ def pool_sizes(measurements):
     return by_task
 
 
-def build(report, output, preview):
+def build_snapshot(report, preview):
     historical = preview and (report / "report/index.html").is_file()
     groups = {**GROUPS, **HISTORICAL_GROUPS} if historical else GROUPS
     provenance = load_provenance(report / "provenance.txt")
     quality_file = report / "quality.txt"
     quality = quality_file.read_text().splitlines() if quality_file.is_file() else []
     if historical:
-        runs = {"historical": load_measurements(report, "criterion/", groups)}
+        runs = {"historical": load_measurements(report, groups)}
     else:
         required = ("Source commit", "Generated (UTC)", "Mode", "Pass order", "smartcore", "linfa", "criterion")
         if any(not provenance.get(key) for key in required) or provenance["Mode"] != ("preview" if preview else "full"):
@@ -263,8 +259,7 @@ def build(report, output, preview):
         runs = {}
         expected = expected_cases(preview)
         for order in PASSES:
-            prefix = "criterion/" if order == "smart-first" else "criterion/linfa-first/"
-            cases = load_measurements(report / order, prefix, groups, 10 if preview else 30)
+            cases = load_measurements(report / order, groups, 10 if preview else 30)
             if set(cases) != expected:
                 raise ValueError(f"Incomplete {order} pass. Missing {sorted(expected - cases)}; extra {sorted(cases.keys() - expected)}")
             runs[order] = cases
@@ -287,52 +282,35 @@ def build(report, output, preview):
         "quality": quality,
         "sizes": {name: {"rows": rows, "features": features} for name, (rows, features) in SIZES.items()},
     }
+    return data
 
-    output.mkdir(parents=True, exist_ok=True)
-    criterion = output / "criterion"
-    shutil.copytree(report if historical else report / "smart-first", criterion)
-    if not historical:
-        shutil.copytree(report / "linfa-first", criterion / "linfa-first")
-        for file in ("provenance.txt", "quality.txt"):
-            shutil.copyfile(report / file, criterion / file)
-    asset_hash = sha256()
-    for asset in ("styles.css", "app.js"):
-        content = (SITE / asset).read_bytes()
-        (output / asset).write_bytes(content)
-        asset_hash.update(content)
+def write_snapshot(report, output=DATA, preview=False):
+    data = build_snapshot(report, preview)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=True, allow_nan=False) + "\n")
+    return data
 
+
+def render(data_path=DATA, output=ROOT / "dist" / "index.html"):
+    data = json.loads(data_path.read_text())
+    for field in ("provenance", "measurements", "pools", "size_pools", "quality", "sizes"):
+        if field not in data:
+            raise ValueError(f"Saved run is missing {field}")
+    embedded = json.dumps(data, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+    package = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]
     html = (SITE / "index.html").read_text()
-    embedded = json.dumps(data, ensure_ascii=True, allow_nan=False).replace("<", "\\u003c")
-    html = html.replace("<!--ASSET_VERSION-->", asset_hash.hexdigest()[:12]).replace("<!--BENCHMARK_DATA-->", embedded)
-    (output / "index.html").write_text(html)
-
-    columns = ["algorithm", "category", "size", "rows", "features", "library", "version"]
-    revision = provenance.get("Source commit", provenance.get("Snapshot commit", ""))
-    with (output / "timings.csv").open("w", newline="") as timings, (output / "samples.csv").open("w", newline="") as samples:
-        timing_writer = csv.writer(timings)
-        sample_writer = csv.writer(samples)
-        timing_writer.writerow([*columns, "median_ns", "lower_95_ns", "upper_95_ns",
-                                "samples", "source_commit", "pass"])
-        sample_writer.writerow([*columns, "source_commit", "pass", "sample", "iterations",
-                                "elapsed_ns", "ns_per_iteration"])
-        for case in measurements:
-            algorithm, size = case["algorithm"], case["size"]
-            for order, cases in runs.items():
-                for library, name in LIBRARIES.items():
-                    time = cases[(algorithm, size)][library]
-                    fields = [algorithm, case["category"], size, *SIZES[size], name,
-                              provenance.get(name.lower(), "")]
-                    timing_writer.writerow([*fields, time["median_ns"], time["lower_ns"],
-                                            time["upper_ns"], time["samples"], revision, order])
-                    for index, sample in enumerate(time["observations"], start=1):
-                        sample_writer.writerow([*fields, revision, order, index, sample["iterations"],
-                                                sample["elapsed_ns"], sample["ns_per_iteration"]])
+    html = html.replace("/* VERSION */", package["version"])
+    html = html.replace("/* STYLES */", (SITE / "style.css").read_text())
+    html = html.replace("/* RESULTS */", embedded.replace("<", "\\u003c"))
+    html = html.replace("/* EXPLORER */", (SITE / "app.js").read_text())
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(html)
+    return output
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("report", type=Path)
-    parser.add_argument("output", type=Path)
-    parser.add_argument("--preview", action="store_true", help="Allow a historical or partial run")
+    parser.add_argument("--data", type=Path, default=DATA)
+    parser.add_argument("--output", type=Path, default=ROOT / "dist" / "index.html")
     args = parser.parse_args()
-    build(args.report, args.output, args.preview)
+    print(render(args.data, args.output))
