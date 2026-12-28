@@ -1219,8 +1219,9 @@ dependencies = [
 
 [[package]]
 name = "smartcore_vs_linfa"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
+ "cc",
  "criterion",
  "linfa",
  "linfa-bayes",

@@ -26,6 +26,14 @@ function time(nanoseconds, formatter = number) {
   return formatter.format(nanoseconds) + " ns";
 }
 
+function count(value, formatter = number) {
+  if (value >= 1e12) return formatter.format(value / 1e12) + " T instructions";
+  if (value >= 1e9) return formatter.format(value / 1e9) + " B instructions";
+  if (value >= 1e6) return formatter.format(value / 1e6) + " M instructions";
+  if (value >= 1e3) return formatter.format(value / 1e3) + " K instructions";
+  return formatter.format(value) + " instructions";
+}
+
 function formatDate(value) {
   const date = new Date(value);
   return Number.isNaN(date.valueOf()) ? "" :
@@ -58,6 +66,17 @@ function showRun() {
   for (const [name, value] of fields) {
     environment.append(element("dt", "", name), element("dd", "", value));
   }
+  const operations = data.operation_environment;
+  for (const [name, value] of [
+    ["Instruction-count date", formatDate(operations.date_utc) + " (UTC)"],
+    ["Instruction-count CPU", operations.cpu],
+    ["Instruction-count system", operations.os + " · " + operations.xctrace],
+    ["Instruction counter", operations.counter + ", sampled every " + integer.format(operations.sampling_interval_ns) + " ns"],
+    ["Instruction-count compiler", operations.compiler],
+    ["Instruction-count source", operations.source_commit + " · tracked files " + operations.tracked_files],
+  ]) {
+    environment.append(element("dt", "", name), element("dd", "", value));
+  }
 
   const run = provenance["Workflow run"];
   if (run && /^https:\/\/github\.com\/cmccomb\/smartcore_vs_linfa\/actions\/runs\/\d+$/.test(run)) {
@@ -75,10 +94,10 @@ function boxValues(box) {
   return [box.lower, box.q1, box.median, box.q3, box.upper, ...box.outliers];
 }
 
-function makeScale(rows) {
-  const samples = rows.flatMap((row) =>
-    Object.values(row.times).flatMap(({ box }) => boxValues(box))
-  );
+function makeScale(rows, metric) {
+  const samples = metric === "time" ? rows.flatMap((row) =>
+    Object.values(row.times).flatMap(({ box }) => boxValues(box))) :
+    rows.flatMap((row) => Object.values(row.operations).map((item) => item.instructions_per_fit));
   const lower = Math.floor(Math.log10(Math.min(...samples)));
   const upper = Math.max(lower + 1, Math.ceil(Math.log10(Math.max(...samples))));
   const step = Math.ceil((upper - lower) / 5);
@@ -150,7 +169,7 @@ function samplePlot(box, library) {
   return figure;
 }
 
-function caseRow(row, scale) {
+function caseRow(row, scale, metric) {
   const details = element("details", "case");
   const header = element("summary", "chart-grid");
   const name = element("span");
@@ -160,32 +179,46 @@ function caseRow(row, scale) {
   const expanded = element("div", "case-details");
 
   for (const library of libraries) {
-    const measurement = row.times[library.id];
-    plot.append(makeBox(measurement.box, library.color, scale));
-    const value = element("span", library.color);
-    value.append(element("span", "sr-only", library.name + " "), time(measurement.median_ns));
-    values.append(value);
-
     const detail = element("div");
-    detail.append(
-      element("strong", "", library.name + " · " + time(measurement.median_ns)),
-      samplePlot(measurement.box, library),
-      element("span", "range", "Middle 50% " + time(measurement.box.q1) + " to " + time(measurement.box.q3))
-    );
-    const passes = element("div", "pass-list");
-    for (const pass of measurement.passes) {
-      passes.append(element("p", "range",
-        pass.name + " · " + time(pass.median_ns) + " · 95% median interval " +
-        time(pass.lower_ns, intervalNumber) + " to " + time(pass.upper_ns, intervalNumber) +
-        " · " + pass.samples + " samples"
-      ));
+    const value = element("span", library.color);
+    if (metric === "time") {
+      const measurement = row.times[library.id];
+      plot.append(makeBox(measurement.box, library.color, scale));
+      value.append(element("span", "sr-only", library.name + " "), time(measurement.median_ns));
+      detail.append(
+        element("strong", "", library.name + " · " + time(measurement.median_ns)),
+        samplePlot(measurement.box, library),
+        element("span", "range", "Middle 50% " + time(measurement.box.q1) + " to " + time(measurement.box.q3))
+      );
+      const passes = element("div", "pass-list");
+      for (const pass of measurement.passes) {
+        passes.append(element("p", "range",
+          pass.name + " · " + time(pass.median_ns) + " · 95% median interval " +
+          time(pass.lower_ns, intervalNumber) + " to " + time(pass.upper_ns, intervalNumber) +
+          " · " + pass.samples + " samples"
+        ));
+      }
+      detail.append(passes);
+    } else {
+      const measurement = row.operations[library.id];
+      plot.append(plotMark("operation-point " + library.color, measurement.instructions_per_fit, scale));
+      value.append(element("span", "sr-only", library.name + " "), count(measurement.instructions_per_fit));
+      detail.append(
+        element("strong", "", library.name + " · " + count(measurement.instructions_per_fit)),
+        element("span", "range", integer.format(measurement.retired_instructions) +
+          " instructions counted across " + integer.format(measurement.iterations) + " fits"),
+        element("span", "range", time(measurement.duration_ns) + " signposted interval · " +
+          integer.format(measurement.counter_samples) + " counter samples")
+      );
     }
-    detail.append(passes);
+    values.append(value);
     expanded.append(detail);
   }
 
-  const ratio = element("p", "case-ratio", "SmartCore ÷ Linfa median-time ratio " + formatRatio(row.ratio));
-  if (row.pass_ratios.length > 1) {
+  const ratioValue = metric === "time" ? row.ratio : row.operation_ratio;
+  const ratio = element("p", "case-ratio", "SmartCore ÷ Linfa " +
+    (metric === "time" ? "median-time" : "retired-instruction") + " ratio " + formatRatio(ratioValue));
+  if (metric === "time" && row.pass_ratios.length > 1) {
     ratio.append(element("span", "range", row.pass_ratios
       .map((pass) => pass.name + " " + formatRatio(pass.ratio)).join(" · ")));
     const ratios = row.pass_ratios.map((pass) => pass.ratio);
@@ -240,25 +273,29 @@ function previewNote() {
   return data.preview ? "This is a shortened development run; use the full saved run for publication." : "";
 }
 
-function selectedPools(category, bySize) {
-  return bySize ? (data.size_pools[category] || []) :
-    data.pools.filter((pool) => !category || pool.name === category);
+function selectedPools(category, bySize, metric) {
+  const sizePools = metric === "time" ? data.size_pools : data.operation_size_pools;
+  const pools = metric === "time" ? data.pools : data.operation_pools;
+  return bySize ? (sizePools[category] || []) :
+    pools.filter((pool) => !category || pool.name === category);
 }
 
-function drawPools(category) {
+function drawPools(category, metric) {
   const chart = byId("chart");
   const bySize = filters.elements.group.value === "size";
-  const pools = selectedPools(category, bySize);
+  const pools = selectedPools(category, bySize, metric);
   const measured = data.measurements.filter((row) => !category || row.category === category);
   const sizeCount = new Set(measured.map((row) => row.size)).size;
   byId("case-description").textContent = measured.length + " measured pairs across " +
     sizeCount + (sizeCount === 1 ? " dataset size" : " dataset sizes");
-  chart.setAttribute("aria-label", "Pooled SmartCore to Linfa timing ratios");
+  chart.setAttribute("aria-label", "Pooled SmartCore to Linfa " +
+    (metric === "time" ? "timing" : "retired-instruction") + " ratios");
 
   if (!pools.length) {
-    chart.append(element("p", "empty", "No timings are available for this selection."));
+    chart.append(element("p", "empty", "No measurements are available for this selection."));
   } else {
-    const allPools = [...data.pools, ...Object.values(data.size_pools).flat()];
+    const allPools = metric === "time" ? [...data.pools, ...Object.values(data.size_pools).flat()] :
+      [...data.operation_pools, ...Object.values(data.operation_size_pools).flat()];
     const extent = Math.max(1, Math.ceil(Math.max(...allPools.map((pool) => Math.abs(Math.log10(pool.ratio))))));
     const scale = {
       ticks: [10 ** -extent, 1, 10 ** extent],
@@ -281,35 +318,43 @@ function drawPools(category) {
 function drawChart() {
   const size = filters.elements.size.value;
   const category = filters.elements.category.value;
+  const metric = filters.elements.performance_metric.value;
   const chart = byId("chart");
   const pooled = size === "Pooled";
   byId("pool-controls").hidden = !pooled;
   byId("timing-legend").hidden = pooled;
-  byId("timing-heading").textContent = pooled ? "Pooled timing ratios" : "Benchmark times";
+  byId("timing-heading").textContent = pooled ?
+    `Pooled ${metric === "time" ? "timing" : "retired-instruction"} ratios` :
+    metric === "time" ? "Benchmark times" : "Retired CPU instructions";
   byId("timing-description").textContent = pooled ?
     "Geometric means summarize the selected measured cases." :
-    "Box plots show the spread of per-iteration timing samples.";
+    metric === "time" ? "Box plots show the spread of per-iteration timing samples." :
+      "Points show native retired instructions per completed fit.";
   byId("scale-label").textContent = pooled ?
-    "Log scale · SmartCore is shorter below 1×; Linfa is shorter above 1×." :
-    "Log scale · shorter times are farther left.";
-  byId("timings-download").firstChild.nodeValue = pooled ? "Download pooled CSV " : "Download timings CSV ";
+    `Log scale · SmartCore uses ${metric === "time" ? "less time" : "fewer instructions"} below 1×; Linfa does above 1×.` :
+    `Log scale · ${metric === "time" ? "shorter times" : "fewer instructions"} are farther left.`;
+  byId("timings-download").firstChild.nodeValue = pooled ? "Download pooled CSV " :
+    metric === "time" ? "Download timings CSV " : "Download operations CSV ";
   chart.replaceChildren();
 
   if (pooled) {
-    drawPools(category);
+    drawPools(category, metric);
     return;
   }
 
-  chart.setAttribute("aria-label", "Comparison of training times");
+  chart.setAttribute("aria-label", "Comparison of " +
+    (metric === "time" ? "training times" : "retired CPU instructions"));
   const measuredAtSize = data.measurements.filter((row) => row.size === size);
   const visible = measuredAtSize.filter((row) => !category || row.category === category);
   byId("case-description").textContent = describeSize(size) + " · " + visible.length +
     (visible.length === 1 ? " comparison" : " comparisons");
   if (visible.length) {
-    const scale = makeScale(measuredAtSize);
-    chart.append(chartAxis(scale), ...visible.map((row) => caseRow(row, scale)));
+    const scale = makeScale(measuredAtSize, metric);
+    chart.append(chartAxis(scale, metric === "time" ? time : count, "Algorithm",
+      metric === "time" ? "Median time" : "Instructions / fit"),
+    ...visible.map((row) => caseRow(row, scale, metric)));
   } else {
-    chart.append(element("p", "empty", "No timings are available for this selection."));
+    chart.append(element("p", "empty", "No measurements are available for this selection."));
   }
 
   const notes = [];
@@ -324,7 +369,9 @@ function drawChart() {
     }
   }
   if (data.preview) notes.push(previewNote());
-  if (visible.length) notes.push("Open an algorithm for timing ranges, pass order, confidence intervals, and ratios.");
+  if (visible.length) notes.push(metric === "time" ?
+    "Open an algorithm for timing ranges, pass order, confidence intervals, and ratios." :
+    "Open an algorithm for counted batches, counter samples, and ratios.");
   byId("results-note").textContent = notes.join(" ");
 }
 
@@ -389,16 +436,36 @@ function saveCsv(filename, rows) {
   URL.revokeObjectURL(uri);
 }
 
-function timingCsv() {
+function performanceCsv() {
   const size = filters.elements.size.value;
   const category = filters.elements.category.value;
+  const metric = filters.elements.performance_metric.value;
   if (size === "Pooled") {
     const bySize = filters.elements.group.value === "size";
-    const rows = [["group", "smartcore_divided_by_linfa", "algorithms", "measured_pairs"]];
-    for (const pool of selectedPools(category, bySize)) {
-      rows.push([pool.name, pool.ratio, pool.algorithms.map((item) => item.name).join("; "), pool.pairs]);
+    const rows = [["performance_metric", "group", "smartcore_divided_by_linfa", "algorithms", "measured_pairs"]];
+    for (const pool of selectedPools(category, bySize, metric)) {
+      rows.push([metric, pool.name, pool.ratio, pool.algorithms.map((item) => item.name).join("; "), pool.pairs]);
     }
     saveCsv("smartcore-vs-linfa-pooled.csv", rows);
+    return;
+  }
+
+  if (metric === "instructions") {
+    const rows = [["algorithm", "category", "size", "rows", "features", "library", "version",
+      "iterations", "counted_batch_instructions", "instructions_per_fit", "duration_nanoseconds",
+      "counter_samples", "source_commit"]];
+    for (const measurement of data.measurements.filter((row) =>
+      row.size === size && (!category || row.category === category)
+    )) {
+      for (const library of libraries) {
+        const operation = measurement.operations[library.id];
+        rows.push([measurement.algorithm, measurement.category, size, data.sizes[size].rows,
+          data.sizes[size].features, library.name, provenance[library.version], operation.iterations,
+          operation.retired_instructions, operation.instructions_per_fit, operation.duration_ns,
+          operation.counter_samples, data.operation_environment.source_commit]);
+      }
+    }
+    saveCsv("smartcore-vs-linfa-operations.csv", rows);
     return;
   }
 
@@ -427,7 +494,7 @@ function qualityCsv() {
 }
 
 filters.addEventListener("change", drawChart);
-byId("timings-download").addEventListener("click", timingCsv);
+byId("timings-download").addEventListener("click", performanceCsv);
 byId("quality-download").addEventListener("click", qualityCsv);
 showRun();
 drawChart();

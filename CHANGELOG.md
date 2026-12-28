@@ -1,5 +1,11 @@
 # Release history
 
+## 0.4.0
+
+- Added native retired-instruction measurements, pooled ratios, CSV exports, provenance, and a time/instructions switch to the explorer.
+- Added Apple CPU Counter collection to CI with exact case-coverage validation and downloadable artifacts.
+- Kept the expanded 100,000 × 100 workload tier and clarified per-tier coverage throughout the UI.
+
 ## 0.3.0
 
 - Added a 100,000 × 100 extra-large dataset tier for 11 workloads, with 10 timing samples per pass.

@@ -1,0 +1,24 @@
+name: Measure retired instructions
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  operations:
+    runs-on: xcode-27
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Measure retired instructions with Apple CPU Counters
+        run: python3 scripts/run_operation_counts.py --output "$RUNNER_TEMP/smartcore-vs-linfa-operations.json"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: smartcore-vs-linfa-operation-counts
+          path: ${{ runner.temp }}/smartcore-vs-linfa-operations.json

@@ -140,6 +140,9 @@ h2 { font-size: clamp(1.65rem, 3vw, 2.2rem); line-height: 1.14; font-weight: 720
 .median { position: absolute; top: 0; height: 13px; width: 2px; background: currentColor; transform: translateX(-50%); }
 .outlier { position: absolute; top: 4px; height: 4px; width: 4px; border-radius: 50%; background: currentColor; transform: translateX(-50%); }
 .pooled-point { position: absolute; top: calc(50% - 4px); width: 8px; height: 8px; border-radius: 1px; background: var(--green); transform: translateX(-50%) rotate(45deg); }
+.operation-point { position: absolute; top: calc(50% - 4px); width: 8px; height: 8px; transform: translateX(-50%); background: currentColor; }
+.operation-point.smart { margin-top: -6px; border-radius: 50%; }
+.operation-point.linfa { margin-top: 6px; border-radius: 1px; transform: translateX(-50%) rotate(45deg); }
 .case-values { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; text-align: right; font: 650 .76rem/1.35 var(--measure); white-space: nowrap; }
 .pooled-value { justify-self: end; font: 650 .79rem var(--measure); }
 .chevron { width: 7px; height: 7px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); justify-self: center; margin-top: -3px; }

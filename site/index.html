@@ -15,7 +15,7 @@
     <div class="wrap header-inner">
       <a class="brand" href="#">Rust Benchmarks</a>
       <nav aria-label="Sections">
-        <a href="#timing">Timing</a>
+        <a href="#timing">Performance</a>
         <a href="#quality">Quality</a>
         <a href="#methodology">Methodology</a>
       </nav>
@@ -50,6 +50,13 @@
 
       <div class="panel" id="explorer" hidden>
         <form id="filters" class="filters">
+          <fieldset>
+            <legend>Performance metric</legend>
+            <div class="segmented">
+              <label><input name="performance_metric" type="radio" value="time" checked><span>Time</span></label>
+              <label><input name="performance_metric" type="radio" value="instructions"><span>Retired instructions</span></label>
+            </div>
+          </fieldset>
           <fieldset>
             <legend>Task</legend>
             <div class="segmented">
@@ -121,12 +128,16 @@
           <p id="timing-method">Criterion measures fitting and teardown, or producing labels for DBSCAN and hierarchical clustering. Each case runs in two fresh processes with the library order reversed. Standard cases use 30 samples per pass; extra-large cases use 10. Kernel SVMs and hierarchical clustering stop at medium, while Gaussian Naive Bayes and DBSCAN stop at large. Fixture generation, conversion, and quality checks happen before timing.</p>
         </article>
         <article>
+          <h3>Operation-count protocol</h3>
+          <p>Apple CPU Counters samples the native <code>FIXED_INSTRUCTIONS</code> counter at 1 ms intervals inside signposted fit batches. Each dataset tier is captured as a separate trace, with fixture preparation outside the interval and a batch calibrated to at least 250 ms where possible. The explorer reports retired instructions per completed fit. These are measured hardware instructions, not source-level operation counts, and depend on the recorded compiler, processor, libraries, and native dependencies.</p>
+        </article>
+        <article>
           <h3>Model parity</h3>
           <p>Supervised models score a separate seeded 1,024-row holdout. The gates compare prediction quality and cross-library agreement, with parameter, margin, or residual checks where appropriate. Clustering compares partitions; PCA and SVD compare projections or decompositions.</p>
         </article>
         <article>
-          <h3>Pooled timing ratios</h3>
-          <p>Each pair ratio is the geometric mean of the two within-pass median ratios. Category pools first average each algorithm across its measured sizes and then weight algorithms equally. Size pools use the algorithms available at that size. Expand a pooled row to inspect its contributors.</p>
+          <h3>Pooled performance ratios</h3>
+          <p>For time, each pair ratio is the geometric mean of the two within-pass median ratios; instruction ratios use the matched counted batches. Category pools first average each algorithm across its measured sizes and then weight algorithms equally. Size pools use the algorithms available at that size. Values are always SmartCore ÷ Linfa, so the fixed 1× reference has the same meaning throughout the page.</p>
         </article>
       </div>
 
@@ -149,7 +160,7 @@
       </details>
 
       <details class="provenance">
-        <summary>Run provenance and box plot statistics</summary>
+        <summary>Run provenance, counters, and box plot statistics</summary>
         <dl id="environment"></dl>
         <p>Results describe one machine and one run. Each observation is elapsed time divided by its iteration count. Whiskers extend to the furthest observations within 1.5 interquartile ranges of the quartiles; dots show observations beyond them.</p>
         <p class="evidence-links"><a id="workflow-link" hidden>Workflow run</a><a id="commit-link" hidden>Source revision</a></p>
