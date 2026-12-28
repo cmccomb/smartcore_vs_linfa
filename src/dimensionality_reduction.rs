@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn benchmark_quality_svd() {
-        for size in [TestSize::Small, TestSize::Medium, TestSize::Large] {
+        for size in TestSize::ALL {
             let records = pca_records(size);
             let dense = array2_to_dense_matrix(&records).unwrap();
             let smart = dense.svd().unwrap();
@@ -117,7 +117,7 @@ mod tests {
         let overlap = |left: &Array2<f64>, right: &Array2<f64>| {
             (left.dot(&right.t()).mapv(|value| value * value).sum() / COMPONENTS as f64).min(1.0)
         };
-        for size in [TestSize::Small, TestSize::Medium, TestSize::Large] {
+        for size in TestSize::ALL {
             let records = pca_records(size);
             let features = records.ncols();
             let dense = array2_to_dense_matrix(&records).unwrap();

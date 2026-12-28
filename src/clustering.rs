@@ -112,6 +112,10 @@ static UNSUPERVISED_DATA_CACHE: LazyLock<UnsupervisedCache> = LazyLock::new(|| {
         (TestSize::Small, build_unsupervised_data(TestSize::Small)),
         (TestSize::Medium, build_unsupervised_data(TestSize::Medium)),
         (TestSize::Large, build_unsupervised_data(TestSize::Large)),
+        (
+            TestSize::ExtraLarge,
+            build_unsupervised_data(TestSize::ExtraLarge),
+        ),
     ])
 });
 
@@ -152,6 +156,7 @@ fn density_fixture(size: TestSize) -> (Array2<f64>, Vec<usize>) {
         TestSize::Small => 5,
         TestSize::Medium => 10,
         TestSize::Large => 20,
+        TestSize::ExtraLarge => 40,
     };
     make_seeded_blobs(size, "density", centers, size.shape().0 / 20)
 }
@@ -276,7 +281,7 @@ mod tests {
 
     #[test]
     fn benchmark_quality_hierarchical() {
-        for size in [TestSize::Small, TestSize::Medium] {
+        for size in TestSize::SMALL_MEDIUM {
             let (records, truth) = make_seeded_blobs(size, "clustering", KMEANS_CLUSTERS, 0);
             let smart = smartcore_hierarchical_labels(&array2_to_dense_matrix(&records).unwrap());
             let linfa = linfa_hierarchical_labels(&records);
@@ -291,7 +296,7 @@ mod tests {
 
     #[test]
     fn benchmark_quality_kmeans() {
-        for size in [TestSize::Small, TestSize::Medium, TestSize::Large] {
+        for size in TestSize::ALL {
             let (records, truth) = make_seeded_blobs(size, "clustering", KMEANS_CLUSTERS, 0);
             let dense = array2_to_dense_matrix(&records).unwrap();
             let smart: Vec<_> = fit_smartcore_kmeans(&dense)
@@ -339,7 +344,7 @@ mod tests {
 
     #[test]
     fn benchmark_quality_dbscan() {
-        for size in [TestSize::Small, TestSize::Medium, TestSize::Large] {
+        for size in TestSize::THROUGH_LARGE {
             let (records, truth) = density_fixture(size);
             let expected_noise = truth.iter().filter(|&&label| label == 0).count();
             let dense = array2_to_dense_matrix(&records).unwrap();

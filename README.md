@@ -28,7 +28,8 @@ The saved environment records the CPU, operating system, compiler, crate version
 
 ## What is being compared
 
-- The suite covers regression, classification, clustering, and dimensionality reduction. Small, medium, and large fixtures contain 100 × 10, 1,000 × 50, and 10,000 × 100 rows × features.
+- The suite covers regression, classification, clustering, and dimensionality reduction. Small, medium, large, and extra-large fixtures contain 100 × 10, 1,000 × 50, 10,000 × 100, and 100,000 × 100 rows × features.
+- Extra-large cases use 10 samples per pass. Kernel SVMs and hierarchical clustering stop at medium; Gaussian Naive Bayes and DBSCAN stop at large because their measured scaling would otherwise dominate the suite.
 - Each pair receives the same deterministic records and targets. Supervised models use an independently seeded 1,024-row holdout for the quality gate.
 - Timings include native fit and model teardown. DBSCAN and hierarchical clustering include producing labels, while PCA and SVD include producing their full measured outputs.
 - Each case runs in two fresh Criterion processes, once with SmartCore first and once with Linfa first. Both passes use one Rayon thread and the same logical CPU when Linux affinity is available.

@@ -78,7 +78,7 @@ def run(report, output, site, preview):
         f"RUSTFLAGS: {env.get('RUSTFLAGS', '')}",
         f"CARGO_ENCODED_RUSTFLAGS: {env.get('CARGO_ENCODED_RUSTFLAGS', '').replace(chr(31), ' ')}",
         f"Criterion sampling: flat, {warmup} s warm-up, {measurement} s target measurement, "
-        f"{samples} samples per case per pass (10 for large Gaussian Naive Bayes)",
+        f"{samples} samples per case per pass (10 for extra-large cases and large Gaussian Naive Bayes)",
         f"Criterion resamples per case per pass: {resamples}",
         "Pass order: smart-first, linfa-first",
         capture("cargo", "tree", "--locked", "--depth", "1", "--prefix", "none", "--color", "never"),

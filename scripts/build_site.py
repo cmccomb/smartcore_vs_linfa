@@ -30,11 +30,16 @@ SIZES = {
     "Small": (100, 10),
     "Medium": (1_000, 50),
     "Large": (10_000, 100),
+    "Extra large": (100_000, 100),
 }
 SMALL_MEDIUM_ONLY = {
     "Support Vector Regression",
     "Support Vector Classification",
     "Hierarchical Clustering",
+}
+THROUGH_LARGE_ONLY = {
+    "Gaussian Naive Bayes",
+    "DBSCAN Clustering",
 }
 LIBRARIES = {"Smart": "SmartCore", "Linfa": "Linfa"}
 PASSES = {"smart-first": "SmartCore first", "linfa-first": "Linfa first"}
@@ -102,7 +107,8 @@ def load_measurements(report, groups, sample_count=None):
             raise ValueError(f"Invalid timing estimate for {case_id}")
         if not math.isclose(interval["confidence_level"], 0.95):
             raise ValueError(f"Expected a 95% interval for {case_id}")
-        count = 10 if sample_count and (algorithm, size) == ("Gaussian Naive Bayes", "Large") else sample_count
+        reduced = size == "Extra large" or (algorithm, size) == ("Gaussian Naive Bayes", "Large")
+        count = 10 if sample_count and reduced else sample_count
         samples = read_samples(sample, case_id, count)
         box = box_summary([sample["ns_per_iteration"] for sample in samples])
         if not math.isclose(box["median"], values[1], rel_tol=1e-12):
@@ -135,7 +141,10 @@ def expected_cases(preview):
         (algorithm, size)
         for algorithm in GROUPS
         for size in SIZES
-        if size != "Large" or (not preview and algorithm not in SMALL_MEDIUM_ONLY)
+        if (size in ("Small", "Medium")
+            or (not preview and size == "Large" and algorithm not in SMALL_MEDIUM_ONLY)
+            or (not preview and size == "Extra large"
+                and algorithm not in SMALL_MEDIUM_ONLY | THROUGH_LARGE_ONLY))
     }
 
 

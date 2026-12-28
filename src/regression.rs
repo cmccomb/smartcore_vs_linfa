@@ -129,6 +129,10 @@ static REGRESSION_DATA_CACHE: LazyLock<RegressionCache> = LazyLock::new(|| {
         (TestSize::Small, build_regression_data(TestSize::Small)),
         (TestSize::Medium, build_regression_data(TestSize::Medium)),
         (TestSize::Large, build_regression_data(TestSize::Large)),
+        (
+            TestSize::ExtraLarge,
+            build_regression_data(TestSize::ExtraLarge),
+        ),
     ])
 });
 
@@ -291,7 +295,7 @@ mod tests {
 
     #[test]
     fn benchmark_quality_regression() {
-        for size in [TestSize::Small, TestSize::Medium, TestSize::Large] {
+        for size in TestSize::ALL {
             let train = get_linfa_regression_data(&size);
             let (records, expected) = dataset_to_regression_array(&regression_fixture(
                 holdout_rng(size, "regression"),
@@ -373,7 +377,7 @@ mod tests {
                     .predict(&centered_holdout),
                 1e-3,
             );
-            if size != TestSize::Large {
+            if TestSize::SMALL_MEDIUM.contains(&size) {
                 let params = smartcore_svr_params(train.nsamples());
                 check(
                     "Support Vector Regression",

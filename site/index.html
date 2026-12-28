@@ -66,6 +66,7 @@
               <label><input name="size" type="radio" value="Small"><span>Small</span></label>
               <label><input name="size" type="radio" value="Medium" checked><span>Medium</span></label>
               <label><input name="size" type="radio" value="Large"><span>Large</span></label>
+              <label><input name="size" type="radio" value="Extra large"><span>Extra large</span></label>
               <label><input name="size" type="radio" value="Pooled"><span>Pooled</span></label>
             </div>
           </fieldset>
@@ -113,11 +114,11 @@
       <div class="method-grid">
         <article>
           <h3>Shared fixtures</h3>
-          <p>Small is 100 × 10, medium is 1,000 × 50, and large is 10,000 × 100 rows × features. Each pair receives the same seeded records and targets. Classification uses overlapping classes, regression uses eight informative features, clustering uses known blobs, and PCA and SVD use known latent factors.</p>
+          <p>Small is 100 × 10, medium is 1,000 × 50, large is 10,000 × 100, and extra large is 100,000 × 100 rows × features. Each pair receives the same seeded records and targets. Classification uses overlapping classes, regression uses eight informative features, clustering uses known blobs, and PCA and SVD use known latent factors.</p>
         </article>
         <article>
           <h3>Timing protocol</h3>
-          <p id="timing-method">Criterion measures fitting and teardown, or producing labels for DBSCAN and hierarchical clustering. Each case runs in two fresh processes with the library order reversed. Fixture generation, conversion, and quality checks happen before timing.</p>
+          <p id="timing-method">Criterion measures fitting and teardown, or producing labels for DBSCAN and hierarchical clustering. Each case runs in two fresh processes with the library order reversed. Standard cases use 30 samples per pass; extra-large cases use 10. Kernel SVMs and hierarchical clustering stop at medium, while Gaussian Naive Bayes and DBSCAN stop at large. Fixture generation, conversion, and quality checks happen before timing.</p>
         </article>
         <article>
           <h3>Model parity</h3>

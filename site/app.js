@@ -313,14 +313,14 @@ function drawChart() {
   }
 
   const notes = [];
-  if (size === "Large" && measuredAtSize.length) {
+  if (measuredAtSize.length) {
     const available = new Set(visible.map((row) => row.algorithm));
     const missing = [...new Set(data.measurements
       .filter((row) => (!category || row.category === category) && !available.has(row.algorithm))
       .map((row) => row.algorithm))];
     if (missing.length) {
       notes.push(new Intl.ListFormat("en-US").format(missing) +
-        (missing.length === 1 ? " is measured" : " are measured") + " at small and medium sizes only.");
+        (missing.length === 1 ? " is not measured" : " are not measured") + " at this tier; see methodology for workload caps.");
     }
   }
   if (data.preview) notes.push(previewNote());
