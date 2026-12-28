@@ -1,4 +1,5 @@
-"""Check model parity, then measure each pair in both execution orders."""
+#!/usr/bin/env python3
+"""Check model parity, measure both execution orders, and save the run."""
 
 import argparse
 from datetime import datetime, timezone
@@ -7,20 +8,20 @@ from pathlib import Path
 import platform
 import re
 import subprocess
+import tempfile
 
-from build_site import PASSES, build
+from build_site import DATA, PASSES, ROOT, render, write_snapshot
 
 
 def capture(*args):
-    return subprocess.check_output(args, text=True).strip()
+    return subprocess.check_output(args, cwd=ROOT, text=True).strip()
 
 
-def run(report, output, preview):
-    report, output = report.resolve(), output.resolve()
-    if output.is_relative_to(report) or (output / "criterion").exists():
-        raise ValueError("Use a separate site output directory without an existing Criterion report")
+def run(report, output, site, preview):
+    report, output, site = report.resolve(), output.resolve(), site.resolve()
     report.mkdir(parents=True, exist_ok=False)
     env = {**os.environ, "RAYON_NUM_THREADS": "1"}
+
     # Keep both passes on the same available logical CPU on Linux.
     cpu = None
     if hasattr(os, "sched_getaffinity"):
@@ -29,7 +30,7 @@ def run(report, output, preview):
 
     quality = subprocess.run(
         ["cargo", "test", "--release", "--locked", "--", "--show-output", "--test-threads=1"],
-        env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
     (report / "tests.log").write_text(quality.stdout)
     print(quality.stdout, flush=True)
@@ -95,15 +96,20 @@ def run(report, output, preview):
         if order == "linfa-first":
             pass_env["BENCHMARK_LINFA_FIRST"] = "1"
         print(f"Benchmark pass: {order}", flush=True)
-        subprocess.run(command, env=pass_env, check=True)
+        subprocess.run(command, cwd=ROOT, env=pass_env, check=True)
 
-    build(report, output, preview)
+    write_snapshot(report, output, preview)
+    print(render(output, site))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("report", type=Path, help="Fresh directory for Criterion results")
-    parser.add_argument("output", type=Path, help="Directory for the generated site")
-    parser.add_argument("--preview", action="store_true", help="Use the shorter small/medium CI protocol")
+    parser.add_argument("--output", type=Path, default=DATA)
+    parser.add_argument("--site", type=Path, default=ROOT / "dist" / "index.html")
+    parser.add_argument("--preview", action="store_true", help="Run the shorter small/medium protocol")
     args = parser.parse_args()
-    run(args.report, args.output, args.preview)
+    (ROOT / "target").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="benchmark-run-", dir=ROOT / "target") as directory:
+        # Criterion expects its destination not to exist yet.
+        report = Path(directory) / "criterion"
+        run(report, args.output, args.site, args.preview)
